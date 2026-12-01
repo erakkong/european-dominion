@@ -199,8 +199,8 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
   }, [nations, provinceMap]);
 
   // Pre-calculate National Outer Borders, Coastal Borders, Internal Borders, and Nation Paths
-  const { nationRenderData, internalBordersPath, landBordersCrispPath, coastalBordersPath } = useMemo(() => {
-    const edgeMap = new Map<bigint, { p1: [number, number]; p2: [number, number]; o1: string; o2: string | null }>();
+  const { nationRenderData, internalBordersPath, landBordersCrispPath, coastalBordersPath, nationFillPaths, sameOwnerAdj } = useMemo(() => {
+    const edgeMap = new Map<bigint, { p1: [number, number]; p2: [number, number]; o1: string; o2: string | null; pid1: number; pid2: number | null }>();
 
     for (let i = 0; i < provinces.length; i++) {
       const p = provinces[i];
@@ -220,15 +220,17 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
 
         const existing = edgeMap.get(k);
         if (!existing) {
-          edgeMap.set(k, { p1: pt1, p2: pt2, o1: owner, o2: null });
+          edgeMap.set(k, { p1: pt1, p2: pt2, o1: owner, o2: null, pid1: p.id, pid2: null });
         } else {
           existing.o2 = owner;
+          existing.pid2 = p.id;
         }
       }
     }
 
     const fillPaths = new Map<string, Path2D>();
     const landBorderPaths = new Map<string, Path2D>();
+    const adjMap = new Map<number, number[]>();
     const internalPath = new Path2D();
     const landCrispPath = new Path2D();
     const coastalPath = new Path2D();
@@ -278,6 +280,14 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
         // Internal provincial border within the same sovereign nation
         internalPath.moveTo(e.p1[0], e.p1[1]);
         internalPath.lineTo(e.p2[0], e.p2[1]);
+        if (e.pid2 !== null) {
+          let list1 = adjMap.get(e.pid1);
+          if (!list1) { list1 = []; adjMap.set(e.pid1, list1); }
+          list1.push(e.pid2);
+          let list2 = adjMap.get(e.pid2);
+          if (!list2) { list2 = []; adjMap.set(e.pid2, list2); }
+          list2.push(e.pid1);
+        }
       }
     }
 
@@ -320,11 +330,13 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
       nationRenderData: dataList,
       internalBordersPath: internalPath,
       landBordersCrispPath: landCrispPath,
-      coastalBordersPath: coastalPath
+      coastalBordersPath: coastalPath,
+      nationFillPaths: fillPaths,
+      sameOwnerAdj: adjMap
     };
   }, [provinces]);
 
-  // Pre-calculate Sovereign Nation Centroids and Bounding Box for Dynamic Map Labels
+  // Pre-calculate Sovereign Nation Labels: Largest Contiguous Landmass, PCA Shape Angle & Interior Fit
   const nationLabels = useMemo(() => {
     const nationProvs = new Map<string, Province[]>();
     for (let i = 0; i < provinces.length; i++) {
@@ -334,38 +346,228 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
       nationProvs.get(p.owner)!.push(p);
     }
 
-    const labels: { tag: string; name: string; cx: number; cy: number; width: number; height: number; area: number; provCount: number }[] = [];
+    const hitCanvas = document.createElement('canvas');
+    const hitCtx = hitCanvas.getContext('2d');
+
+    const labels: {
+      tag: string;
+      name: string;
+      cx: number;
+      cy: number;
+      angle: number;
+      fontSize: number;
+      textWidth: number;
+      area: number;
+      provCount: number;
+      fillPath: Path2D;
+    }[] = [];
+
     for (const [tag, provList] of nationProvs.entries()) {
       const nat = nations[tag];
-      if (!nat || provList.length === 0) continue;
-      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-      let sumX = 0, sumY = 0;
-      for (let k = 0; k < provList.length; k++) {
-        const p = provList[k];
-        if (p.bbox[0] < minX) minX = p.bbox[0];
-        if (p.bbox[2] > maxX) maxX = p.bbox[2];
-        if (p.bbox[1] < minY) minY = p.bbox[1];
-        if (p.bbox[3] > maxY) maxY = p.bbox[3];
-        sumX += p.cx;
-        sumY += p.cy;
+      const fPath = nationFillPaths.get(tag);
+      if (!nat || !fPath || provList.length === 0) continue;
+
+      // 1. Find largest contiguous landmass (connected component) so exclaves/islands don't pull label into the sea
+      const visited = new Set<number>();
+      let bestComp: Province[] = [];
+      let bestCompArea = -1;
+
+      for (let i = 0; i < provList.length; i++) {
+        const startP = provList[i];
+        if (visited.has(startP.id)) continue;
+
+        const queue: Province[] = [startP];
+        visited.add(startP.id);
+        const comp: Province[] = [];
+        let compArea = 0;
+
+        while (queue.length > 0) {
+          const cur = queue.shift()!;
+          comp.push(cur);
+          const pw = Math.max(1, cur.bbox[2] - cur.bbox[0]);
+          const ph = Math.max(1, cur.bbox[3] - cur.bbox[1]);
+          compArea += pw * ph;
+
+          const neighbors = sameOwnerAdj.get(cur.id);
+          if (neighbors) {
+            for (let j = 0; j < neighbors.length; j++) {
+              const nid = neighbors[j];
+              if (!visited.has(nid)) {
+                const np = provinceMap.get(nid);
+                if (np && np.owner === tag) {
+                  visited.add(nid);
+                  queue.push(np);
+                }
+              }
+            }
+          }
+        }
+
+        if (compArea > bestCompArea) {
+          bestCompArea = compArea;
+          bestComp = comp;
+        }
       }
-      const w = maxX - minX;
-      const h = maxY - minY;
+
+      if (bestComp.length === 0) continue;
+
+      // 2. Compute area-weighted centroid and 2x2 PCA covariance of the largest landmass
+      let sumW = 0, sumX = 0, sumY = 0;
+      for (let k = 0; k < bestComp.length; k++) {
+        const p = bestComp[k];
+        const w = Math.max(1, (p.bbox[2] - p.bbox[0]) * (p.bbox[3] - p.bbox[1]));
+        sumW += w;
+        sumX += p.cx * w;
+        sumY += p.cy * w;
+      }
+      const meanX = sumX / sumW;
+      const meanY = sumY / sumW;
+
+      let cxx = 0, cyy = 0, cxy = 0;
+      for (let k = 0; k < bestComp.length; k++) {
+        const p = bestComp[k];
+        const w = Math.max(1, (p.bbox[2] - p.bbox[0]) * (p.bbox[3] - p.bbox[1]));
+        const dx = p.cx - meanX;
+        const dy = p.cy - meanY;
+        cxx += w * dx * dx;
+        cyy += w * dy * dy;
+        cxy += w * dx * dy;
+      }
+
+      // Principal axis angle along the country's natural shape
+      // If territory is roughly square/isotropic, keep label horizontal for clean readability
+      const anisotropy = (cxx + cyy) > 0 ? Math.hypot(cxx - cyy, 2 * cxy) / (cxx + cyy) : 0;
+      let pcaAngle = (bestComp.length > 1 && anisotropy > 0.18) ? 0.5 * Math.atan2(2 * cxy, cxx - cyy) : 0;
+      if (pcaAngle > Math.PI / 2) pcaAngle -= Math.PI;
+      if (pcaAngle < -Math.PI / 2) pcaAngle += Math.PI;
+      const maxAngle = (72 * Math.PI) / 180;
+      if (pcaAngle > maxAngle) pcaAngle = maxAngle;
+      if (pcaAngle < -maxAngle) pcaAngle = -maxAngle;
+
+      const upperName = nat.name.toUpperCase();
+      let widthPerPx = upperName.length * 0.72;
+      if (hitCtx) {
+        hitCtx.font = `bold 20px 'Cinzel', serif`;
+        widthPerPx = Math.max(1, hitCtx.measureText(upperName).width) / 20;
+      }
+
+      const allCornersInside = (cx: number, cy: number, ang: number, tw: number, fh: number) => {
+        if (!hitCtx) return true;
+        const ux = Math.cos(ang), uy = Math.sin(ang);
+        const vx = -uy, vy = ux;
+        const hx = tw * 0.48, hy = fh * 0.36;
+        const pts: [number, number][] = [
+          [cx - ux * hx - vx * hy, cy - uy * hx - vy * hy],
+          [cx + ux * hx - vx * hy, cy + uy * hx - vy * hy],
+          [cx - ux * hx + vx * hy, cy - uy * hx + vy * hy],
+          [cx + ux * hx + vx * hy, cy + uy * hx + vy * hy],
+          [cx - ux * hx, cy - uy * hx],
+          [cx + ux * hx, cy + uy * hx]
+        ];
+        for (let i = 0; i < pts.length; i++) {
+          if (!hitCtx.isPointInPath(fPath, pts[i][0], pts[i][1])) return false;
+        }
+        return true;
+      };
+
+      const evaluateCandidate = (candX: number, candY: number, testAngle: number) => {
+        if (!hitCtx || !hitCtx.isPointInPath(fPath, candX, candY)) {
+          return { cx: candX, cy: candY, angle: testAngle, fontSize: 0, cleanFit: false };
+        }
+        const ux = Math.cos(testAngle);
+        const uy = Math.sin(testAngle);
+        const vx = -uy;
+        const vy = ux;
+        const step = 10;
+        const maxScan = 2400;
+
+        let posU = 0, negU = 0, posV = 0, negV = 0;
+        while (posU < maxScan && hitCtx.isPointInPath(fPath, candX + ux * (posU + step), candY + uy * (posU + step))) posU += step;
+        while (negU < maxScan && hitCtx.isPointInPath(fPath, candX - ux * (negU + step), candY - uy * (negU + step))) negU += step;
+        while (posV < 800 && hitCtx.isPointInPath(fPath, candX + vx * (posV + step), candY + vy * (posV + step))) posV += step;
+        while (negV < 800 && hitCtx.isPointInPath(fPath, candX - vx * (negV + step), candY - vy * (negV + step))) negV += step;
+
+        // Re-center along the interior chord
+        const shiftU = (posU - negU) * 0.48;
+        const shiftV = (posV - negV) * 0.42;
+        let finalX = candX + ux * shiftU + vx * shiftV;
+        let finalY = candY + uy * shiftU + vy * shiftV;
+        if (!hitCtx.isPointInPath(fPath, finalX, finalY)) {
+          finalX = candX;
+          finalY = candY;
+        } else {
+          posU = 0; negU = 0; posV = 0; negV = 0;
+          while (posU < maxScan && hitCtx.isPointInPath(fPath, finalX + ux * (posU + step), finalY + uy * (posU + step))) posU += step;
+          while (negU < maxScan && hitCtx.isPointInPath(fPath, finalX - ux * (negU + step), finalY - uy * (negU + step))) negU += step;
+          while (posV < 800 && hitCtx.isPointInPath(fPath, finalX + vx * (posV + step), finalY + vy * (posV + step))) posV += step;
+          while (negV < 800 && hitCtx.isPointInPath(fPath, finalX - vx * (negV + step), finalY - vy * (negV + step))) negV += step;
+        }
+
+        const chordU = Math.max(16, posU + negU);
+        const chordV = Math.max(10, posV + negV);
+        let fSize = Math.min(54, (chordU * 0.78) / widthPerPx, chordV * 0.46);
+
+        // Shrink slightly if any corner of the text box touches a curved bay/coastline
+        let cleanFit = allCornersInside(finalX, finalY, testAngle, fSize * widthPerPx, fSize);
+        let shrinkIter = 0;
+        while (!cleanFit && fSize > 7 && shrinkIter < 5) {
+          fSize *= 0.84;
+          cleanFit = allCornersInside(finalX, finalY, testAngle, fSize * widthPerPx, fSize);
+          shrinkIter++;
+        }
+
+        return { cx: finalX, cy: finalY, angle: testAngle, fontSize: fSize, cleanFit };
+      };
+
+      // 3. Evaluate primary centroid, and search interior provinces if outside, too small, or touching a concave bay/coast
+      let bestFit = evaluateCandidate(meanX, meanY, pcaAngle);
+
+      if (hitCtx && bestComp.length >= 3 && (!bestFit.cleanFit || bestFit.fontSize < 16)) {
+        const sortedProvs = [...bestComp].sort((a, b) => {
+          const areaA = (a.bbox[2] - a.bbox[0]) * (a.bbox[3] - a.bbox[1]);
+          const areaB = (b.bbox[2] - b.bbox[0]) * (b.bbox[3] - b.bbox[1]);
+          return areaB - areaA;
+        });
+        const sampleCount = Math.min(16, sortedProvs.length);
+        const candidateAngles = [pcaAngle, 0, -Math.PI / 3, Math.PI / 3];
+
+        for (let s = 0; s < sampleCount; s++) {
+          const sp = sortedProvs[s];
+          for (let a = 0; a < candidateAngles.length; a++) {
+            const res = evaluateCandidate(sp.cx, sp.cy, candidateAngles[a]);
+            const resScore = res.fontSize * (res.cleanFit ? 1.5 : 0.7);
+            const bestScore = bestFit.fontSize * (bestFit.cleanFit ? 1.5 : 0.7);
+            if (resScore > bestScore) {
+              bestFit = res;
+            }
+          }
+        }
+      }
+
+      const anchorX = bestFit.cx;
+      const anchorY = bestFit.cy;
+      const angle = bestFit.angle;
+      const fontSize = bestFit.fontSize > 0 ? bestFit.fontSize : 8;
+      const textWidth = fontSize * widthPerPx;
+
       labels.push({
         tag,
-        name: nat.name,
-        cx: Math.round(sumX / provList.length),
-        cy: Math.round(sumY / provList.length),
-        width: w,
-        height: h,
-        area: w * h,
-        provCount: provList.length
+        name: upperName,
+        cx: Math.round(anchorX),
+        cy: Math.round(anchorY),
+        angle,
+        fontSize,
+        textWidth,
+        area: bestCompArea,
+        provCount: bestComp.length,
+        fillPath: fPath
       });
     }
+
     // Sort descending by territorial footprint so empires claim map label real-estate first
     labels.sort((a, b) => b.area - a.area);
     return labels;
-  }, [provinces, nations]);
+  }, [provinces, nations, nationFillPaths, sameOwnerAdj, provinceMap]);
 
   // Transform screen to world coordinates
   const screenToWorld = useCallback((screenX: number, screenY: number): [number, number] => {
@@ -715,26 +917,6 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
       ctx.restore();
     }
 
-    // 1b. COASTAL SHALLOWS WATER GLOW (Weicher, stufenloser Schelf-Übergang an den Küsten ins dunklere Ozeanblau)
-    ctx.save();
-    // Äußerer weiter Schelfausläufer
-    ctx.strokeStyle = 'rgba(75, 135, 175, 0.35)';
-    ctx.lineWidth = Math.max(18, 36 / camera.zoom);
-    ctx.stroke(coastalBordersPath);
-    // Mittlere Übergangszone
-    ctx.strokeStyle = 'rgba(95, 165, 208, 0.45)';
-    ctx.lineWidth = Math.max(10, 20 / camera.zoom);
-    ctx.stroke(coastalBordersPath);
-    // Türkise Flachwasserzone
-    ctx.strokeStyle = 'rgba(135, 205, 238, 0.60)';
-    ctx.lineWidth = Math.max(4.5, 9 / camera.zoom);
-    ctx.stroke(coastalBordersPath);
-    // Zarter Uferglanz
-    ctx.strokeStyle = 'rgba(175, 230, 255, 0.75)';
-    ctx.lineWidth = Math.max(1.5, 3 / camera.zoom);
-    ctx.stroke(coastalBordersPath);
-    ctx.restore();
-
     // 1c. MARITIME SHIPPING ROUTES (Gepunktete Handels- und Seerouten wie in Victoria 3)
     ctx.save();
     ctx.setLineDash([5, 7]);
@@ -923,8 +1105,8 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
       ctx.restore();
     }
 
-    // 3. DRAW DYNAMIC NATION LABELS (Scaled dynamically to territory with zero collisions)
-    if (camera.zoom <= 1.25) {
+    // 3. DRAW DYNAMIC NATION LABELS (Strictly inside sovereign territory, angled along country shape)
+    if (camera.zoom <= 1.35) {
       ctx.save();
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -934,25 +1116,24 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
       for (let i = 0; i < nationLabels.length; i++) {
         const nLab = nationLabels[i];
         if (nLab.cx >= viewLeft && nLab.cx <= viewRight && nLab.cy >= viewTop && nLab.cy <= viewBottom) {
-          const spanDim = Math.min(nLab.width * 0.11, nLab.height * 0.22);
+          // Skip labels whose fitted font size would be too tiny to read at the current zoom level
+          if (nLab.fontSize * camera.zoom < 6.5) continue;
 
-          // Filter out tiny micro-states when zoomed out to prevent central Europe clutter:
-          const minSpan = camera.zoom <= 0.65 ? 18 : (camera.zoom <= 0.95 ? 13 : 9);
-          if (spanDim < minSpan && nLab.provCount < 3) continue;
-
-          const fontSize = Math.min(52, Math.max(10, spanDim));
-          ctx.font = `bold ${fontSize}px 'Cinzel', serif`;
-          const upperName = nLab.name.toUpperCase();
-          const tw = ctx.measureText(upperName).width;
+          const fontSize = nLab.fontSize;
+          const tw = nLab.textWidth;
           const th = fontSize;
 
-          // Strict collision avoidance box with margin
-          const pad = 12;
+          // Axis-aligned bounding box of the rotated label for clean collision avoidance
+          const cosA = Math.abs(Math.cos(nLab.angle));
+          const sinA = Math.abs(Math.sin(nLab.angle));
+          const halfW = (tw * cosA + th * sinA) * 0.5;
+          const halfH = (tw * sinA + th * cosA) * 0.5;
+          const pad = 6;
           const box = {
-            x1: nLab.cx - tw / 2 - pad,
-            y1: nLab.cy - th / 2 - pad,
-            x2: nLab.cx + tw / 2 + pad,
-            y2: nLab.cy + th / 2 + pad
+            x1: nLab.cx - halfW - pad,
+            y1: nLab.cy - halfH - pad,
+            x2: nLab.cx + halfW + pad,
+            y2: nLab.cy + halfH + pad
           };
 
           let collides = false;
@@ -967,15 +1148,25 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
 
           placedBoxes.push(box);
 
-          // Authentic Victoria 3 label rendering:
-          // Subtle warm halo
-          ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
-          ctx.lineWidth = Math.max(1.5, fontSize * 0.08);
-          ctx.strokeText(upperName, nLab.cx, nLab.cy);
+          // Clip strictly inside the nation's polygon so text NEVER spills into neighboring nations or the sea
+          ctx.save();
+          ctx.clip(nLab.fillPath);
+          ctx.translate(nLab.cx, nLab.cy);
+          ctx.rotate(nLab.angle);
+
+          ctx.font = `bold ${fontSize}px 'Cinzel', serif`;
+
+          // Subtle warm halo for crisp legibility on both light and dark national colors
+          ctx.strokeStyle = 'rgba(255, 250, 235, 0.55)';
+          ctx.lineWidth = Math.max(1.2, fontSize * 0.08);
+          ctx.lineJoin = 'round';
+          ctx.strokeText(nLab.name, 0, 0);
 
           // Deep Victoria 3 charcoal/slate typography
-          ctx.fillStyle = 'rgba(24, 34, 48, 0.90)';
-          ctx.fillText(upperName, nLab.cx, nLab.cy);
+          ctx.fillStyle = 'rgba(20, 28, 40, 0.92)';
+          ctx.fillText(nLab.name, 0, 0);
+
+          ctx.restore();
         }
       }
       ctx.restore();
