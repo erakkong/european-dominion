@@ -130,7 +130,16 @@ class SimulationEngine {
     this.constructionQueue = [];
     this.armies = [];
     this.events = [];
+    this.newEventsThisTick = [];
     this.playerNation = 'swe2_m'; // Default: Swedish Empire (Gustav II. Adolf)
+
+    // Deterministic incrementing ID counters
+    this.nextQueueId = 1;
+    this.nextEventId = 1;
+    this.nextArmyId = 1;
+
+    // Daily strait toll revenue accumulator (populated each tick)
+    this._dailyTollByTag = new Map();
   }
 
   init() {
@@ -188,7 +197,7 @@ class SimulationEngine {
 
     // Add starting welcome event (1618)
     this.addEvent({
-      id: `evt_prague_${Date.now()}`,
+      id: `evt_prague_${this.nextEventId++}`,
       title: 'Der Prager Fenstersturz (23. Mai 1618)',
       text: 'Die protestantischen Stände Böhmens werfen die kaiserlichen Statthalter aus den Fenstern der Prager Burg! Der Dreißigjährige Krieg bricht über Europa herein. Das Schicksal der Christenheit liegt in euren Händen!',
       date: { ...this.date },
@@ -214,11 +223,10 @@ class SimulationEngine {
       { tag: 'tur_m', pid: 1116, name: 'Osmanische Hocharmee (Janitscharen)', inf: 50000, cav: 18000, art: 90, general: 'Sultan Osman II.' }
     ];
 
-    let armyId = 1;
     for (const m of majors) {
       if (this.provinces.has(m.pid)) {
         this.armies.push({
-          id: `army_${armyId++}`,
+          id: `army_${this.nextArmyId++}`,
           name: m.name,
           nation: m.tag,
           pid: m.pid,
@@ -240,9 +248,18 @@ class SimulationEngine {
   }
 
   recalculateRegionalControl() {
+    // Clear controlledRegions once across all nations
+    for (const nation of this.nations.values()) {
+      nation.controlledRegions = [];
+    }
+
     for (const [rId, reg] of this.regions.entries()) {
       const provList = reg.provinces || [];
-      if (provList.length === 0) continue;
+      if (provList.length === 0) {
+        reg.controlBreakdown = {};
+        reg.controller = null;
+        continue;
+      }
 
       const counts = {};
       for (const pid of provList) {
@@ -266,17 +283,13 @@ class SimulationEngine {
 
       reg.controlBreakdown = breakdown;
       reg.controller = fullController;
-    }
 
-    // Update nations controlled regions
-    for (const [tag, nation] of this.nations.entries()) {
-      const controlled = [];
-      for (const [rId, reg] of this.regions.entries()) {
-        if (reg.controller === tag) {
-          controlled.push(rId);
+      if (fullController) {
+        const ctrlNation = this.nations.get(fullController);
+        if (ctrlNation) {
+          ctrlNation.controlledRegions.push(rId);
         }
       }
-      nation.controlledRegions = controlled;
     }
   }
 
@@ -296,10 +309,18 @@ class SimulationEngine {
   }
 
   setSpeed(newSpeed) {
-    this.speed = Math.max(1, Math.min(4, newSpeed));
+    const parsed = Number(newSpeed);
+    if (!Number.isFinite(parsed)) {
+      console.warn(`[SIM] Ignored invalid speed value: ${newSpeed}`);
+      return;
+    }
+    this.speed = Math.max(1, Math.min(4, Math.round(parsed)));
     console.log(`[SIM] Speed set to ${this.speed}`);
     if (!this.isPaused) {
-      if (this.tickInterval) clearTimeout(this.tickInterval);
+      if (this.tickInterval) {
+        clearTimeout(this.tickInterval);
+        this.tickInterval = null;
+      }
       this.scheduleNextTick();
     }
   }
@@ -314,16 +335,35 @@ class SimulationEngine {
     }
   }
 
-  scheduleNextTick() {
+  scheduleNextTick(delayOverride = null) {
     if (this.isPaused) return;
+    if (this.tickInterval) {
+      clearTimeout(this.tickInterval);
+      this.tickInterval = null;
+    }
+    const delay = (typeof delayOverride === 'number' && Number.isFinite(delayOverride))
+      ? Math.max(10, delayOverride)
+      : this.getTickDelay();
+
     this.tickInterval = setTimeout(() => {
-      this.processTick();
-      this.scheduleNextTick();
-    }, this.getTickDelay());
+      this.tickInterval = null;
+      const start = Date.now();
+      try {
+        this.processTick();
+      } catch (err) {
+        console.error('[SIM] Error during processTick:', err);
+      }
+      if (!this.isPaused) {
+        const elapsed = Date.now() - start;
+        const nextDelay = Math.max(10, this.getTickDelay() - elapsed);
+        this.scheduleNextTick(nextDelay);
+      }
+    }, delay);
   }
 
   processTick() {
     this.tickCount++;
+    this.newEventsThisTick = [];
 
     // Advance calendar by 1 day
     this.advanceDate();
@@ -334,12 +374,12 @@ class SimulationEngine {
     // 2. Process Army Movement & Battles
     this.processArmies();
 
-    // 3. Process Economy (Daily and Monthly)
+    // 3. Collect Strait Tolls (included in economy income/balance)
+    this.processStraitTolls();
+
+    // 4. Process Economy (Daily and Monthly)
     const isNewMonth = (this.date.day === 1);
     this.processEconomy(isNewMonth);
-
-    // 4. Strait Tolls Collection
-    this.processStraitTolls();
 
     // 5. AI Decisions (every 7 ticks / once a week)
     if (this.tickCount % 7 === 0) {
@@ -372,14 +412,16 @@ class SimulationEngine {
       if (item.progressDays >= item.totalDays) {
         // Complete building
         const prov = this.provinces.get(item.pid);
-        if (prov) {
-          prov.buildings[item.buildingType] = (prov.buildings[item.buildingType] || 0) + 1;
-          
+        const bldDef = BUILDING_TYPES[item.buildingType];
+        if (prov && !prov.isSea && bldDef) {
+          if (!prov.buildings) prov.buildings = {};
+          const currentLvl = prov.buildings[item.buildingType] || 0;
+          prov.buildings[item.buildingType] = Math.min(bldDef.maxLevel, currentLvl + 1);
+
           // Notify
           if (item.nationTag === this.playerNation) {
-            const bldDef = BUILDING_TYPES[item.buildingType];
             this.addEvent({
-              id: `bld_done_${Date.now()}_${Math.random()}`,
+              id: `bld_done_${this.nextEventId++}`,
               title: `Bau vollendet: ${bldDef.name}`,
               text: `In ${prov.name} wurde ${bldDef.name} (Stufe ${prov.buildings[item.buildingType]}) erfolgreich fertiggestellt!`,
               date: { ...this.date },
@@ -413,68 +455,101 @@ class SimulationEngine {
   }
 
   processEconomy(isNewMonth) {
-    // Calculate per-nation daily / monthly balance
+    // O(P + A + N) single-pass accumulation into per-nation totals Map
+    const totals = new Map();
+    const getOrCreate = (tag) => {
+      let t = totals.get(tag);
+      if (!t) {
+        t = { dailyTax: 0, dailyProduction: 0, dailyExpenses: 0 };
+        totals.set(tag, t);
+      }
+      return t;
+    };
+
+    // Single pass over provinces
+    for (const prov of this.provinces.values()) {
+      if (prov.isSea || !prov.owner || prov.owner === 'neutral') continue;
+      if (!this.nations.has(prov.owner)) continue;
+
+      const t = getOrCreate(prov.owner);
+      const pop = Number.isFinite(prov.population) ? prov.population : 0;
+      const dev = Number.isFinite(prov.development) ? prov.development : 0;
+      const buildings = prov.buildings || {};
+      const subsidies = prov.subsidies || {};
+
+      // Base tax from pop & development
+      let provTax = (pop / 25000) * (dev / 5) * 0.2;
+
+      // Market bonus
+      const mktLvl = buildings.market || 0;
+      if (mktLvl > 0) provTax *= (1 + mktLvl * 0.12);
+
+      // Admin building bonus
+      const admLvl = buildings.administration || 0;
+      if (admLvl > 0) provTax *= (1 + admLvl * 0.15);
+
+      // Subsidies cost & benefits
+      if (subsidies.agriculture) t.dailyExpenses += 1.5;
+      if (subsidies.industry) t.dailyExpenses += 2.5;
+      if (subsidies.university) t.dailyExpenses += 3.0;
+      if (subsidies.infrastructure) t.dailyExpenses += 2.0;
+
+      // Manufactory production
+      const mfgLvl = buildings.manufactory || 0;
+      if (mfgLvl > 0) t.dailyProduction += mfgLvl * 2.2;
+
+      t.dailyTax += provTax;
+    }
+
+    // Single pass over armies for upkeep
+    for (const a of this.armies) {
+      if (!a.nation || !this.nations.has(a.nation)) continue;
+      const t = getOrCreate(a.nation);
+      const units = a.units || {};
+      const count = (units.line_infantry || 0) + (units.cavalry || 0) * 1.5 + (units.artillery || 0) * 10;
+      t.dailyExpenses += (count / 2000) * 0.8;
+    }
+
+    // Finalize per-nation economy
     for (const [tag, nation] of this.nations.entries()) {
-      let dailyTax = 0;
-      let dailyProduction = 0;
-      let dailyExpenses = 0;
+      const t = totals.get(tag) || { dailyTax: 0, dailyProduction: 0, dailyExpenses: 0 };
 
       // Regional bonuses multiplier
       const regCount = nation.controlledRegions ? nation.controlledRegions.length : 0;
       const regTaxBonus = regCount * 0.20; // +20% per fully controlled region
       const regProdBonus = regCount * 0.15; // +15% per fully controlled region
 
-      for (const [pid, prov] of this.provinces.entries()) {
-        if (prov.owner === tag && !prov.isSea) {
-          // Base tax from pop & development
-          let provTax = (prov.population / 25000) * (prov.development / 5) * 0.2;
-          
-          // Market bonus
-          const mktLvl = prov.buildings.market || 0;
-          if (mktLvl > 0) provTax *= (1 + mktLvl * 0.12);
-
-          // Admin building bonus
-          const admLvl = prov.buildings.administration || 0;
-          if (admLvl > 0) provTax *= (1 + admLvl * 0.15);
-
-          // Subsidies cost & benefits
-          if (prov.subsidies.agriculture) dailyExpenses += 1.5;
-          if (prov.subsidies.industry) dailyExpenses += 2.5;
-          if (prov.subsidies.university) dailyExpenses += 3.0;
-          if (prov.subsidies.infrastructure) dailyExpenses += 2.0;
-
-          // Manufactory production
-          const mfgLvl = prov.buildings.manufactory || 0;
-          if (mfgLvl > 0) dailyProduction += mfgLvl * 2.2;
-
-          dailyTax += provTax;
-        }
-      }
-
-      // Apply regional control bonuses
-      dailyTax *= (1 + regTaxBonus);
-      dailyProduction *= (1 + regProdBonus);
-
-      // Army upkeep
-      const nationArmies = this.armies.filter(a => a.nation === tag);
-      for (const a of nationArmies) {
-        const count = (a.units.line_infantry || 0) + (a.units.cavalry || 0) * 1.5 + (a.units.artillery || 0) * 10;
-        dailyExpenses += (count / 2000) * 0.8;
-      }
+      const dailyTax = t.dailyTax * (1 + regTaxBonus);
+      const dailyProduction = t.dailyProduction * (1 + regProdBonus);
+      const dailyToll = this._dailyTollByTag.get(tag) || 0;
 
       // Court expenses based on government & prestige
-      dailyExpenses += 5.0 + (nation.prestige / 50) * 1.5;
+      const prestige = Number.isFinite(nation.prestige) ? nation.prestige : 0;
+      const dailyExpenses = t.dailyExpenses + 5.0 + (prestige / 50) * 1.5;
 
-      const dailyNet = (dailyTax + dailyProduction) - dailyExpenses;
-      nation.treasury += dailyNet;
-      nation.income = Math.round((dailyTax + dailyProduction) * 30);
-      nation.expenses = Math.round(dailyExpenses * 30);
-      nation.balance = Math.round(dailyNet * 30);
+      const totalDailyIncome = dailyTax + dailyProduction + dailyToll;
+      const dailyNet = totalDailyIncome - dailyExpenses;
+
+      const currentTreasury = Number.isFinite(nation.treasury) ? nation.treasury : 0;
+      const nextTreasury = currentTreasury + dailyNet;
+      nation.treasury = Number.isFinite(nextTreasury) ? nextTreasury : currentTreasury;
+
+      const nextIncome = Math.round(totalDailyIncome * 30);
+      const nextExpenses = Math.round(dailyExpenses * 30);
+      const nextBalance = Math.round(dailyNet * 30);
+
+      nation.income = Number.isFinite(nextIncome) ? nextIncome : 0;
+      nation.expenses = Number.isFinite(nextExpenses) ? nextExpenses : 0;
+      nation.balance = Number.isFinite(nextBalance) ? nextBalance : 0;
+      nation.dailyTollIncome = Number.isFinite(dailyToll) ? dailyToll : 0;
 
       // Monthly research progression
       if (isNewMonth) {
-        nation.researchPoints += 5 + Math.round(nation.provincesCount * 0.3);
-        nation.techProgress += Math.min(10, Math.round(nation.researchPoints / 25));
+        const provCount = Number.isFinite(nation.provincesCount) ? nation.provincesCount : 0;
+        const rp = Number.isFinite(nation.researchPoints) ? nation.researchPoints : 0;
+        const tp = Number.isFinite(nation.techProgress) ? nation.techProgress : 0;
+        nation.researchPoints = rp + 5 + Math.round(provCount * 0.3);
+        nation.techProgress = tp + Math.min(10, Math.round(nation.researchPoints / 25));
         if (nation.techProgress >= 100) {
           nation.techProgress = 0;
           nation.researchPoints = 0;
@@ -484,35 +559,48 @@ class SimulationEngine {
   }
 
   processStraitTolls() {
-    for (const [sId, strait] of this.straits.entries()) {
+    this._dailyTollByTag.clear();
+    for (const strait of this.straits.values()) {
       if (strait.controllingNation && !strait.isBlockaded) {
         const nation = this.nations.get(strait.controllingNation);
         if (nation) {
-          // Collect toll revenue from international shipping
-          const dailyToll = strait.tollRateGoldPerShip * 0.8;
-          nation.treasury += dailyToll;
+          const rate = Number.isFinite(Number(strait.tollRateGoldPerShip))
+            ? Math.max(0, Math.min(100, Number(strait.tollRateGoldPerShip)))
+            : 0;
+          const dailyToll = rate * 0.8;
+          this._dailyTollByTag.set(
+            strait.controllingNation,
+            (this._dailyTollByTag.get(strait.controllingNation) || 0) + dailyToll
+          );
         }
       }
     }
   }
 
   processAIDecisions() {
+    // Pre-group owned non-sea provinces once per AI cycle
+    const ownedProvincesByTag = new Map();
+    for (const p of this.provinces.values()) {
+      if (p.isSea || !p.owner || p.owner === 'neutral' || p.owner === this.playerNation) continue;
+      let list = ownedProvincesByTag.get(p.owner);
+      if (!list) {
+        list = [];
+        ownedProvincesByTag.set(p.owner, list);
+      }
+      list.push(p);
+    }
+
+    const bldChoices = ['farm', 'market', 'manufactory', 'barracks'];
     for (const [tag, nation] of this.nations.entries()) {
       if (tag === this.playerNation) continue; // Skip player
 
       // AI spends surplus treasury on building infrastructure, farms and barracks
-      if (nation.treasury > 800) {
-        // Find an owned province with lowest building level
-        const ownedProvs = [];
-        for (const [pid, p] of this.provinces.entries()) {
-          if (p.owner === tag && !p.isSea) ownedProvs.push(p);
-        }
-
-        if (ownedProvs.length > 0) {
+      if (Number.isFinite(nation.treasury) && nation.treasury > 800) {
+        const ownedProvs = ownedProvincesByTag.get(tag);
+        if (ownedProvs && ownedProvs.length > 0) {
           const randProv = ownedProvs[Math.floor(Math.random() * ownedProvs.length)];
-          const bldChoices = ['farm', 'market', 'manufactory', 'barracks'];
           const chosenBld = bldChoices[Math.floor(Math.random() * bldChoices.length)];
-          const currentLvl = randProv.buildings[chosenBld] || 0;
+          const currentLvl = (randProv.buildings && randProv.buildings[chosenBld]) || 0;
 
           if (currentLvl < 4) {
             const cost = BUILDING_TYPES[chosenBld].costs[currentLvl];
@@ -527,33 +615,44 @@ class SimulationEngine {
 
   startConstruction(pid, buildingType, nationTag) {
     const prov = this.provinces.get(pid);
-    if (!prov) return { success: false, error: 'Provinz existiert nicht' };
+    if (!prov || prov.isSea) return { success: false, error: 'Provinz existiert nicht oder ist eine Seeprovinz' };
     if (prov.owner !== nationTag) return { success: false, error: 'Nicht im Besitz dieser Provinz' };
 
     const bldDef = BUILDING_TYPES[buildingType];
     if (!bldDef) return { success: false, error: 'Ungültiger Gebäudetyp' };
 
+    if (!prov.buildings) prov.buildings = {};
     const currentLvl = prov.buildings[buildingType] || 0;
-    if (currentLvl >= bldDef.maxLevel) return { success: false, error: 'Maximale Ausbaustufe bereits erreicht' };
+    let queuedCount = 0;
+    for (const q of this.constructionQueue) {
+      if (q.pid === pid && q.buildingType === buildingType) {
+        queuedCount++;
+      }
+    }
 
-    const cost = bldDef.costs[currentLvl];
+    const effectiveLvl = currentLvl + queuedCount;
+    if (effectiveLvl >= bldDef.maxLevel) return { success: false, error: 'Maximale Ausbaustufe bereits erreicht oder in Bau' };
+
+    const cost = bldDef.costs[effectiveLvl];
     const nation = this.nations.get(nationTag);
-    if (!nation || nation.treasury < cost) return { success: false, error: 'Unzureichende finanzielle Mittel im Staatsschatz' };
+    if (!nation || !Number.isFinite(nation.treasury) || nation.treasury < cost) {
+      return { success: false, error: 'Unzureichende finanzielle Mittel im Staatsschatz' };
+    }
 
     // Deduct cost
     nation.treasury -= cost;
 
     // Calculate build days (reduced by regional control infrastructure bonus)
-    let totalDays = bldDef.buildDays[currentLvl];
+    let totalDays = bldDef.buildDays[effectiveLvl];
     if (nation.controlledRegions && nation.controlledRegions.includes(prov.region)) {
       totalDays = Math.round(totalDays * 0.8); // 20% faster
     }
 
     const item = {
-      id: `queue_${Date.now()}_${Math.random()}`,
+      id: `queue_${this.nextQueueId++}`,
       pid,
       buildingType,
-      targetLevel: currentLvl + 1,
+      targetLevel: effectiveLvl + 1,
       progressDays: 0,
       totalDays,
       nationTag
@@ -567,7 +666,7 @@ class SimulationEngine {
     const prov = this.provinces.get(pid);
     if (!prov || prov.owner !== nationTag) return { success: false, error: 'Keine Berechtigung' };
 
-    if (prov.subsidies[subsidyType] !== undefined) {
+    if (prov.subsidies && prov.subsidies[subsidyType] !== undefined) {
       prov.subsidies[subsidyType] = !prov.subsidies[subsidyType];
       return { success: true, active: prov.subsidies[subsidyType] };
     }
@@ -579,13 +678,19 @@ class SimulationEngine {
     if (!strait) return { success: false, error: 'Meerenge nicht gefunden' };
     if (strait.controllingNation !== nationTag) return { success: false, error: 'Ihr kontrolliert diese Meerenge nicht' };
 
-    strait.tollRateGoldPerShip = Math.max(0, Math.min(100, tollRate));
+    const nation = this.nations.get(nationTag);
+    if (!nation) return { success: false, error: 'Nation nicht gefunden' };
+
+    const parsedRate = Number(tollRate);
+    if (!Number.isFinite(parsedRate)) return { success: false, error: 'Ungültiger Zollsatz' };
+
+    strait.tollRateGoldPerShip = Math.max(0, Math.min(100, parsedRate));
     strait.isBlockaded = !!isBlockaded;
 
     this.addEvent({
-      id: `strait_${Date.now()}`,
+      id: `strait_${this.nextEventId++}`,
       title: `Zolländerung: ${strait.name}`,
-      text: `${this.nations.get(nationTag).name} hat den Durchfahrtszoll für ${strait.name} auf ${strait.tollRateGoldPerShip} Taler festgesetzt ${strait.isBlockaded ? '(BLOCKADE VERHÄNGT!)' : ''}.`,
+      text: `${nation.name} hat den Durchfahrtszoll für ${strait.name} auf ${strait.tollRateGoldPerShip} Taler festgesetzt ${strait.isBlockaded ? '(BLOCKADE VERHÄNGT!)' : ''}.`,
       date: { ...this.date },
       type: 'diplomatic'
     });
@@ -596,22 +701,144 @@ class SimulationEngine {
   addEvent(event) {
     this.events.unshift(event);
     if (this.events.length > 50) this.events.pop();
+    this.newEventsThisTick.push(event);
+  }
+
+  getCompactNationsUpdate() {
+    const compact = {};
+    for (const [tag, n] of this.nations.entries()) {
+      compact[tag] = {
+        treasury: n.treasury,
+        income: n.income,
+        expenses: n.expenses,
+        balance: n.balance,
+        researchPoints: n.researchPoints,
+        techProgress: n.techProgress,
+        stability: n.stability,
+        prestige: n.prestige,
+        manpower: n.manpower,
+        provincesCount: n.provincesCount
+      };
+    }
+    return compact;
   }
 
   getStateSnapshot() {
+    const provinces = {};
+    for (const [pid, p] of this.provinces.entries()) {
+      provinces[pid] = {
+        owner: p.owner,
+        controller: p.controller,
+        buildings: { ...p.buildings },
+        subsidies: { ...p.subsidies },
+        population: p.population,
+        development: p.development,
+        satisfaction: p.satisfaction
+      };
+    }
+
     return {
-      date: this.date,
+      date: { ...this.date },
       tickCount: this.tickCount,
       isPaused: this.isPaused,
       speed: this.speed,
       playerNation: this.playerNation,
+      nextQueueId: this.nextQueueId,
+      nextEventId: this.nextEventId,
+      nextArmyId: this.nextArmyId,
       nations: Object.fromEntries(this.nations),
       regions: Object.fromEntries(this.regions),
       straits: Object.fromEntries(this.straits),
+      provinces,
       constructionQueue: this.constructionQueue,
       armies: this.armies,
       events: this.events
     };
+  }
+
+  restoreSnapshot(s) {
+    if (!s || typeof s !== 'object') {
+      return { success: false, error: 'Ungültiger Spielstand' };
+    }
+
+    if (s.date && typeof s.date === 'object') {
+      const y = Number(s.date.year);
+      const m = Number(s.date.month);
+      const d = Number(s.date.day);
+      if (Number.isFinite(y) && Number.isFinite(m) && Number.isFinite(d)) {
+        this.date = { year: y, month: Math.max(1, Math.min(12, m)), day: Math.max(1, Math.min(31, d)) };
+      }
+    }
+
+    if (Number.isFinite(Number(s.tickCount))) {
+      this.tickCount = Math.max(0, Math.floor(Number(s.tickCount)));
+    }
+    if (typeof s.playerNation === 'string' && this.nations.has(s.playerNation)) {
+      this.playerNation = s.playerNation;
+    }
+
+    if (Array.isArray(s.constructionQueue)) {
+      this.constructionQueue = s.constructionQueue;
+    }
+    if (Array.isArray(s.armies)) {
+      this.armies = s.armies;
+    }
+    if (Array.isArray(s.events)) {
+      this.events = s.events;
+    }
+    this.newEventsThisTick = [];
+
+    if (Number.isFinite(Number(s.nextQueueId))) {
+      this.nextQueueId = Math.max(this.nextQueueId, Math.floor(Number(s.nextQueueId)));
+    }
+    if (Number.isFinite(Number(s.nextEventId))) {
+      this.nextEventId = Math.max(this.nextEventId, Math.floor(Number(s.nextEventId)));
+    }
+    if (Number.isFinite(Number(s.nextArmyId))) {
+      this.nextArmyId = Math.max(this.nextArmyId, Math.floor(Number(s.nextArmyId)));
+    }
+
+    // Restore nations
+    if (s.nations && typeof s.nations === 'object') {
+      for (const [tag, nData] of Object.entries(s.nations)) {
+        if (this.nations.has(tag) && nData && typeof nData === 'object') {
+          Object.assign(this.nations.get(tag), nData);
+        }
+      }
+    }
+
+    // Restore straits
+    if (s.straits && typeof s.straits === 'object') {
+      for (const [sId, sData] of Object.entries(s.straits)) {
+        if (this.straits.has(sId) && sData && typeof sData === 'object') {
+          Object.assign(this.straits.get(sId), sData);
+        }
+      }
+    }
+
+    // Restore mutable province fields
+    if (s.provinces && typeof s.provinces === 'object') {
+      for (const [pidKey, pData] of Object.entries(s.provinces)) {
+        const pid = this.provinces.has(pidKey) ? pidKey : Number(pidKey);
+        const prov = this.provinces.get(pid);
+        if (!prov || !pData || typeof pData !== 'object') continue;
+
+        if (pData.owner !== undefined) prov.owner = pData.owner;
+        if (pData.controller !== undefined) prov.controller = pData.controller;
+        if (pData.buildings && typeof pData.buildings === 'object') {
+          prov.buildings = { ...pData.buildings };
+        }
+        if (pData.subsidies && typeof pData.subsidies === 'object') {
+          prov.subsidies = { ...pData.subsidies };
+        }
+        if (Number.isFinite(Number(pData.population))) prov.population = Number(pData.population);
+        if (Number.isFinite(Number(pData.development))) prov.development = Number(pData.development);
+        if (Number.isFinite(Number(pData.satisfaction))) prov.satisfaction = Number(pData.satisfaction);
+      }
+    }
+
+    this.recalculateRegionalControl();
+    return { success: true };
   }
 
   getProvincesData() {

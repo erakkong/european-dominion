@@ -1,6 +1,8 @@
 import React, { useRef, useEffect, useState, useCallback, useMemo } from 'react';
 import { Province, Nation, Region, Strait, Army, MapMode } from '../types';
 import { Compass } from 'lucide-react';
+import { ProvinceSpatialIndex, pointInPolygon } from '../utils/spatialIndex';
+import { audioEngine } from '../audio/AudioEngine';
 
 interface MapCanvasProps {
   provinces: Province[];
@@ -17,18 +19,16 @@ interface MapCanvasProps {
   onIssueMoveCommand?: (armyId: string, targetPid: number) => void;
 }
 
-// Point in polygon test
-function pointInPoly(pt: [number, number], poly: [number, number][]): boolean {
-  let inside = false;
-  const x = pt[0], y = pt[1];
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const xi = poly[i][0], yi = poly[i][1];
-    const xj = poly[j][0], yj = poly[j][1];
-    const intersect = ((yi > y) !== (yj > y)) && (x < (xj - xi) * (y - yi) / (yj - yi) + xi);
-    if (intersect) inside = !inside;
-  }
-  return inside;
-}
+// Pre-hoisted dash arrays (avoid per-frame allocations)
+const SEA_GRID_DASH: number[] = [4, 6];
+const SHIPPING_LANE_DASH: number[] = [5, 7];
+
+// Safe GPU dimension cap for offscreen static map cache
+const MAX_CACHE_DIM = 4096;
+
+// Zoom limits
+const MIN_ZOOM = 0.25;
+const MAX_ZOOM = 3.5;
 
 // Colors for Terrain Mode
 const TERRAIN_COLORS: Record<string, string> = {
@@ -93,7 +93,36 @@ const SHIPPING_LANES: [number, number][][] = [
   ]
 ];
 
-export const MapCanvas: React.FC<MapCanvasProps> = ({
+interface CameraState {
+  x: number;
+  y: number;
+  zoom: number;
+}
+
+interface StaticCache {
+  canvas: HTMLCanvasElement;
+  originX: number;
+  originY: number;
+  worldW: number;
+  worldH: number;
+  scale: number;
+}
+
+interface ArmyRenderEntry {
+  army: Army;
+  x: number;
+  y: number;
+  totalTroops: number;
+  isPlayer: boolean;
+}
+
+interface StraitRenderEntry {
+  strait: Strait;
+  sx: number;
+  sy: number;
+}
+
+const MapCanvasInner: React.FC<MapCanvasProps> = ({
   provinces,
   nations,
   regions,
@@ -107,32 +136,34 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
   onSelectArmy,
   onIssueMoveCommand
 }) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  // Camera State (Pan & Zoom)
-  const [camera, setCamera] = useState({ x: -450, y: -300, zoom: 0.55 });
-  const cameraRef = useRef(camera);
-  cameraRef.current = camera;
+  // Camera & viewport refs (zero React re-renders during pan/zoom/hover)
+  const cameraRef = useRef<CameraState>({ x: -450, y: -300, zoom: 0.55 });
+  const viewportRef = useRef({ width: 1280, height: 720, dpr: 1 });
+  const dirtyRef = useRef(true);
 
-  const [isDragging, setIsDragging] = useState(false);
-  const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
-  const [hoveredProvince, setHoveredProvince] = useState<Province | null>(null);
-  const [mousePos, setMousePos] = useState({ x: 0, y: 0 });
+  // Interaction refs
+  const isDraggingRef = useRef(false);
+  const mouseDownButtonRef = useRef<number>(-1);
+  const mouseDownPosRef = useRef({ x: 0, y: 0 });
+  const dragOffsetRef = useRef({ x: 0, y: 0 });
+  const hoveredProvinceRef = useRef<Province | null>(null);
+
+  // Direct DOM tooltip refs (zero React re-renders on mousemove)
+  const tooltipRef = useRef<HTMLDivElement | null>(null);
+  const tooltipFlagRef = useRef<HTMLImageElement | null>(null);
+  const tooltipNameRef = useRef<HTMLSpanElement | null>(null);
+  const tooltipOwnerRef = useRef<HTMLDivElement | null>(null);
+  const tooltipRegionRef = useRef<HTMLDivElement | null>(null);
+  const tooltipPopRef = useRef<HTMLDivElement | null>(null);
+  const tooltipTerrainRef = useRef<HTMLDivElement | null>(null);
+  const tooltipResourceRef = useRef<HTMLDivElement | null>(null);
+  const tooltipDefenseRef = useRef<HTMLDivElement | null>(null);
 
   // Touch & Gesture state for iPad / mobile touchscreens
-  const touchStateRef = useRef<{
-    startX: number;
-    startY: number;
-    startTime: number;
-    initialCamX: number;
-    initialCamY: number;
-    moved: boolean;
-    isPinch: boolean;
-    initialPinchDist: number;
-    initialPinchZoom: number;
-    wMidX: number;
-    wMidY: number;
-  }>({
+  const touchStateRef = useRef({
     startX: 0,
     startY: 0,
     startTime: 0,
@@ -148,6 +179,28 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
 
   // Selected Army for movement orders
   const [selectedArmyId, setSelectedArmyId] = useState<string | null>(null);
+  const selectedArmyIdRef = useRef<string | null>(null);
+  selectedArmyIdRef.current = selectedArmyId;
+
+  // Offscreen static map cache
+  const staticCacheRef = useRef<StaticCache | null>(null);
+  const staticCacheKeyRef = useRef<string>('');
+
+  // Keep latest props available in the single RAF loop without restarting it
+  const selectedProvinceRef = useRef<Province | null>(selectedProvince);
+  selectedProvinceRef.current = selectedProvince;
+  const mapModeRef = useRef<MapMode>(mapMode);
+  mapModeRef.current = mapMode;
+
+  // Play SFX on mapMode change (skip initial mount)
+  const mapModeMountedRef = useRef(false);
+  useEffect(() => {
+    if (!mapModeMountedRef.current) {
+      mapModeMountedRef.current = true;
+      return;
+    }
+    audioEngine.playSfx('panelOpen');
+  }, [mapMode]);
 
   // Fast O(1) Province Lookup Map
   const provinceMap = useMemo(() => {
@@ -158,33 +211,52 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
     return map;
   }, [provinces]);
 
-  // Pre-calculate region label centers once (Eliminates 13.6 Million array iterations in render loop!)
-  const regionLabels = useMemo(() => {
-    const list: { id: string; name: string; rx: number; ry: number; controller: string | null }[] = [];
-    for (const [rId, reg] of Object.entries(regions)) {
-      if (reg.provinces && reg.provinces.length > 0) {
-        let rx = 0, ry = 0, count = 0;
-        for (let i = 0; i < reg.provinces.length; i++) {
-          const p = provinceMap.get(reg.provinces[i]);
-          if (p) {
-            rx += p.cx;
-            ry += p.cy;
-            count++;
-          }
-        }
-        if (count > 0) {
-          list.push({
-            id: rId,
-            name: reg.name.toUpperCase(),
-            rx: rx / count,
-            ry: ry / count,
-            controller: reg.controller
-          });
-        }
-      }
+  // World bounding box for offscreen cache & pan clamping
+  const worldBounds = useMemo(() => {
+    if (provinces.length === 0) {
+      return { minX: 0, minY: 0, maxX: 4800, maxY: 3600, width: 4800, height: 3600 };
     }
-    return list;
-  }, [regions, provinceMap]);
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (let i = 0; i < provinces.length; i++) {
+      const b = provinces[i].bbox;
+      if (b[0] < minX) minX = b[0];
+      if (b[1] < minY) minY = b[1];
+      if (b[2] > maxX) maxX = b[2];
+      if (b[3] > maxY) maxY = b[3];
+    }
+    if (!Number.isFinite(minX)) {
+      return { minX: 0, minY: 0, maxX: 4800, maxY: 3600, width: 4800, height: 3600 };
+    }
+    return {
+      minX,
+      minY,
+      maxX,
+      maxY,
+      width: Math.max(1, maxX - minX),
+      height: Math.max(1, maxY - minY)
+    };
+  }, [provinces]);
+  const worldBoundsRef = useRef(worldBounds);
+  worldBoundsRef.current = worldBounds;
+
+  // Spatial index for O(1-5) hover & click hit testing
+  const spatialIndex = useMemo(() => {
+    const idx = new ProvinceSpatialIndex();
+    idx.build(provinces);
+    return idx;
+  }, [provinces]);
+
+  // Precomputed Sets for allies & rivals (avoid .includes() inside render loops)
+  const { allySet, rivalSet } = useMemo(() => {
+    const pNation = nations[playerNation];
+    return {
+      allySet: new Set<string>(pNation?.allies ?? []),
+      rivalSet: new Set<string>(pNation?.rivals ?? [])
+    };
+  }, [nations, playerNation]);
 
   // Pre-calculate capital positions
   const capitalMarkers = useMemo(() => {
@@ -198,13 +270,78 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
     return list;
   }, [nations, provinceMap]);
 
+  // Pre-calculate strait render entries (avoid per-frame Object.values(straits))
+  const straitEntries = useMemo<StraitRenderEntry[]>(() => {
+    const list: StraitRenderEntry[] = [];
+    const values = Object.values(straits);
+    for (let i = 0; i < values.length; i++) {
+      const strait = values[i];
+      const p0 = strait.provinces && strait.provinces.length > 0 ? provinceMap.get(strait.provinces[0]) : null;
+      const sx = strait.cx ?? (p0 ? p0.cx : null);
+      const sy = strait.cy ?? (p0 ? p0.cy : null);
+      if (sx !== null && sy !== null) {
+        list.push({ strait, sx, sy });
+      }
+    }
+    return list;
+  }, [straits, provinceMap]);
+
+  // Pre-calculate army render entries with stacking offsets for armies in the same province
+  const armyEntries = useMemo<ArmyRenderEntry[]>(() => {
+    const byPid = new Map<number, Army[]>();
+    for (let i = 0; i < armies.length; i++) {
+      const a = armies[i];
+      let bucket = byPid.get(a.pid);
+      if (!bucket) {
+        bucket = [];
+        byPid.set(a.pid, bucket);
+      }
+      bucket.push(a);
+    }
+
+    const entries: ArmyRenderEntry[] = [];
+    for (const [pid, list] of byPid.entries()) {
+      const p = provinceMap.get(pid);
+      if (!p) continue;
+      const count = list.length;
+      for (let i = 0; i < count; i++) {
+        const army = list[i];
+        const totalTroops =
+          (army.units.line_infantry || 0) +
+          (army.units.cavalry || 0) +
+          (army.units.artillery || 0) * 10;
+        // Spread stacked armies horizontally / slightly staggered so every army is visible & clickable
+        const offsetX = count > 1 ? (i - (count - 1) * 0.5) * 38 : 0;
+        const offsetY = count > 1 ? (i % 2 === 0 ? -4 : 4) : 0;
+        entries.push({
+          army,
+          x: p.cx + offsetX,
+          y: p.cy + offsetY,
+          totalTroops,
+          isPlayer: army.nation === playerNation
+        });
+      }
+    }
+    return entries;
+  }, [armies, provinceMap, playerNation]);
+
   // Pre-calculate National Outer Borders, Coastal Borders, Internal Borders, and Nation Paths
-  const { nationRenderData, internalBordersPath, landBordersCrispPath, coastalBordersPath, nationFillPaths, sameOwnerAdj } = useMemo(() => {
-    const edgeMap = new Map<bigint, { p1: [number, number]; p2: [number, number]; o1: string; o2: string | null; pid1: number; pid2: number | null }>();
+  const {
+    nationRenderData,
+    internalBordersPath,
+    landBordersCrispPath,
+    coastalBordersPath,
+    nationFillPaths,
+    sameOwnerAdj
+  } = useMemo(() => {
+    const edgeMap = new Map<
+      bigint,
+      { p1: [number, number]; p2: [number, number]; o1: string; o2: string | null; pid1: number; pid2: number | null }
+    >();
 
     for (let i = 0; i < provinces.length; i++) {
       const p = provinces[i];
-      if (p.isSea || !p.points) continue;
+      if (p.isSea || !p.points || p.points.length < 3) continue;
       const pts = p.points;
       const n = pts.length;
       const owner = p.owner || 'neutral';
@@ -214,9 +351,10 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
         const pt2 = pts[(j + 1) % n];
         const id1 = pt1[0] * 65536 + pt1[1];
         const id2 = pt2[0] * 65536 + pt2[1];
-        const k = id1 < id2
-          ? BigInt(id1) * 4294967296n + BigInt(id2)
-          : BigInt(id2) * 4294967296n + BigInt(id1);
+        const k =
+          id1 < id2
+            ? BigInt(id1) * 4294967296n + BigInt(id2)
+            : BigInt(id2) * 4294967296n + BigInt(id1);
 
         const existing = edgeMap.get(k);
         if (!existing) {
@@ -237,7 +375,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
 
     for (let i = 0; i < provinces.length; i++) {
       const p = provinces[i];
-      if (p.isSea || !p.points) continue;
+      if (p.isSea || !p.points || p.points.length < 3) continue;
       const owner = p.owner || 'neutral';
       let fPath = fillPaths.get(owner);
       if (!fPath) {
@@ -282,10 +420,16 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
         internalPath.lineTo(e.p2[0], e.p2[1]);
         if (e.pid2 !== null) {
           let list1 = adjMap.get(e.pid1);
-          if (!list1) { list1 = []; adjMap.set(e.pid1, list1); }
+          if (!list1) {
+            list1 = [];
+            adjMap.set(e.pid1, list1);
+          }
           list1.push(e.pid2);
           let list2 = adjMap.get(e.pid2);
-          if (!list2) { list2 = []; adjMap.set(e.pid2, list2); }
+          if (!list2) {
+            list2 = [];
+            adjMap.set(e.pid2, list2);
+          }
           list2.push(e.pid1);
         }
       }
@@ -296,8 +440,12 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
     for (let i = 0; i < provinces.length; i++) {
       const p = provinces[i];
       if (p.isSea || !p.owner) continue;
-      if (!nationProvsMap.has(p.owner)) nationProvsMap.set(p.owner, []);
-      nationProvsMap.get(p.owner)!.push(p);
+      let list = nationProvsMap.get(p.owner);
+      if (!list) {
+        list = [];
+        nationProvsMap.set(p.owner, list);
+      }
+      list.push(p);
     }
 
     const dataList: {
@@ -310,7 +458,10 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
     for (const [tag, fPath] of fillPaths.entries()) {
       const bPath = landBorderPaths.get(tag) || new Path2D();
       const pList = nationProvsMap.get(tag) || [];
-      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
       for (let k = 0; k < pList.length; k++) {
         const p = pList[k];
         if (p.bbox[0] < minX) minX = p.bbox[0];
@@ -342,8 +493,12 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
     for (let i = 0; i < provinces.length; i++) {
       const p = provinces[i];
       if (p.isSea || !p.owner) continue;
-      if (!nationProvs.has(p.owner)) nationProvs.set(p.owner, []);
-      nationProvs.get(p.owner)!.push(p);
+      let list = nationProvs.get(p.owner);
+      if (!list) {
+        list = [];
+        nationProvs.set(p.owner, list);
+      }
+      list.push(p);
     }
 
     const hitCanvas = document.createElement('canvas');
@@ -357,8 +512,9 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
       angle: number;
       fontSize: number;
       textWidth: number;
+      halfW: number;
+      halfH: number;
       area: number;
-      provCount: number;
       fillPath: Path2D;
     }[] = [];
 
@@ -367,7 +523,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
       const fPath = nationFillPaths.get(tag);
       if (!nat || !fPath || provList.length === 0) continue;
 
-      // 1. Find largest contiguous landmass (connected component) so exclaves/islands don't pull label into the sea
+      // 1. Find largest contiguous landmass (connected component)
       const visited = new Set<number>();
       let bestComp: Province[] = [];
       let bestCompArea = -1;
@@ -411,8 +567,10 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
 
       if (bestComp.length === 0) continue;
 
-      // 2. Compute area-weighted centroid and 2x2 PCA covariance of the largest landmass
-      let sumW = 0, sumX = 0, sumY = 0;
+      // 2. Area-weighted centroid and 2x2 PCA covariance of largest landmass
+      let sumW = 0;
+      let sumX = 0;
+      let sumY = 0;
       for (let k = 0; k < bestComp.length; k++) {
         const p = bestComp[k];
         const w = Math.max(1, (p.bbox[2] - p.bbox[0]) * (p.bbox[3] - p.bbox[1]));
@@ -423,7 +581,9 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
       const meanX = sumX / sumW;
       const meanY = sumY / sumW;
 
-      let cxx = 0, cyy = 0, cxy = 0;
+      let cxx = 0;
+      let cyy = 0;
+      let cxy = 0;
       for (let k = 0; k < bestComp.length; k++) {
         const p = bestComp[k];
         const w = Math.max(1, (p.bbox[2] - p.bbox[0]) * (p.bbox[3] - p.bbox[1]));
@@ -434,10 +594,9 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
         cxy += w * dx * dy;
       }
 
-      // Principal axis angle along the country's natural shape
-      // If territory is roughly square/isotropic, keep label horizontal for clean readability
-      const anisotropy = (cxx + cyy) > 0 ? Math.hypot(cxx - cyy, 2 * cxy) / (cxx + cyy) : 0;
-      let pcaAngle = (bestComp.length > 1 && anisotropy > 0.18) ? 0.5 * Math.atan2(2 * cxy, cxx - cyy) : 0;
+      const anisotropy = cxx + cyy > 0 ? Math.hypot(cxx - cyy, 2 * cxy) / (cxx + cyy) : 0;
+      let pcaAngle =
+        bestComp.length > 1 && anisotropy > 0.18 ? 0.5 * Math.atan2(2 * cxy, cxx - cyy) : 0;
       if (pcaAngle > Math.PI / 2) pcaAngle -= Math.PI;
       if (pcaAngle < -Math.PI / 2) pcaAngle += Math.PI;
       const maxAngle = (72 * Math.PI) / 180;
@@ -453,9 +612,12 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
 
       const allCornersInside = (cx: number, cy: number, ang: number, tw: number, fh: number) => {
         if (!hitCtx) return true;
-        const ux = Math.cos(ang), uy = Math.sin(ang);
-        const vx = -uy, vy = ux;
-        const hx = tw * 0.48, hy = fh * 0.36;
+        const ux = Math.cos(ang);
+        const uy = Math.sin(ang);
+        const vx = -uy;
+        const vy = ux;
+        const hx = tw * 0.48;
+        const hy = fh * 0.36;
         const pts: [number, number][] = [
           [cx - ux * hx - vx * hy, cy - uy * hx - vy * hy],
           [cx + ux * hx - vx * hy, cy + uy * hx - vy * hy],
@@ -481,13 +643,15 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
         const step = 10;
         const maxScan = 2400;
 
-        let posU = 0, negU = 0, posV = 0, negV = 0;
+        let posU = 0;
+        let negU = 0;
+        let posV = 0;
+        let negV = 0;
         while (posU < maxScan && hitCtx.isPointInPath(fPath, candX + ux * (posU + step), candY + uy * (posU + step))) posU += step;
         while (negU < maxScan && hitCtx.isPointInPath(fPath, candX - ux * (negU + step), candY - uy * (negU + step))) negU += step;
         while (posV < 800 && hitCtx.isPointInPath(fPath, candX + vx * (posV + step), candY + vy * (posV + step))) posV += step;
         while (negV < 800 && hitCtx.isPointInPath(fPath, candX - vx * (negV + step), candY - vy * (negV + step))) negV += step;
 
-        // Re-center along the interior chord
         const shiftU = (posU - negU) * 0.48;
         const shiftV = (posV - negV) * 0.42;
         let finalX = candX + ux * shiftU + vx * shiftV;
@@ -496,7 +660,10 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
           finalX = candX;
           finalY = candY;
         } else {
-          posU = 0; negU = 0; posV = 0; negV = 0;
+          posU = 0;
+          negU = 0;
+          posV = 0;
+          negV = 0;
           while (posU < maxScan && hitCtx.isPointInPath(fPath, finalX + ux * (posU + step), finalY + uy * (posU + step))) posU += step;
           while (negU < maxScan && hitCtx.isPointInPath(fPath, finalX - ux * (negU + step), finalY - uy * (negU + step))) negU += step;
           while (posV < 800 && hitCtx.isPointInPath(fPath, finalX + vx * (posV + step), finalY + vy * (posV + step))) posV += step;
@@ -507,7 +674,6 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
         const chordV = Math.max(10, posV + negV);
         let fSize = Math.min(54, (chordU * 0.78) / widthPerPx, chordV * 0.46);
 
-        // Shrink slightly if any corner of the text box touches a curved bay/coastline
         let cleanFit = allCornersInside(finalX, finalY, testAngle, fSize * widthPerPx, fSize);
         let shrinkIter = 0;
         while (!cleanFit && fSize > 7 && shrinkIter < 5) {
@@ -519,7 +685,6 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
         return { cx: finalX, cy: finalY, angle: testAngle, fontSize: fSize, cleanFit };
       };
 
-      // 3. Evaluate primary centroid, and search interior provinces if outside, too small, or touching a concave bay/coast
       let bestFit = evaluateCandidate(meanX, meanY, pcaAngle);
 
       if (hitCtx && bestComp.length >= 3 && (!bestFit.cleanFit || bestFit.fontSize < 16)) {
@@ -544,193 +709,562 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
         }
       }
 
-      const anchorX = bestFit.cx;
-      const anchorY = bestFit.cy;
-      const angle = bestFit.angle;
       const fontSize = bestFit.fontSize > 0 ? bestFit.fontSize : 8;
       const textWidth = fontSize * widthPerPx;
+      const cosA = Math.abs(Math.cos(bestFit.angle));
+      const sinA = Math.abs(Math.sin(bestFit.angle));
+      const halfW = (textWidth * cosA + fontSize * sinA) * 0.5;
+      const halfH = (textWidth * sinA + fontSize * cosA) * 0.5;
 
       labels.push({
         tag,
         name: upperName,
-        cx: Math.round(anchorX),
-        cy: Math.round(anchorY),
-        angle,
+        cx: Math.round(bestFit.cx),
+        cy: Math.round(bestFit.cy),
+        angle: bestFit.angle,
         fontSize,
         textWidth,
+        halfW,
+        halfH,
         area: bestCompArea,
-        provCount: bestComp.length,
         fillPath: fPath
       });
     }
 
-    // Sort descending by territorial footprint so empires claim map label real-estate first
     labels.sort((a, b) => b.area - a.area);
     return labels;
   }, [provinces, nations, nationFillPaths, sameOwnerAdj, provinceMap]);
 
-  // Transform screen to world coordinates
-  const screenToWorld = useCallback((screenX: number, screenY: number): [number, number] => {
-    return [
-      (screenX - cameraRef.current.x) / cameraRef.current.zoom,
-      (screenY - cameraRef.current.y) / cameraRef.current.zoom
-    ];
+  // Signature for ownership / alliance / mode changes to rebuild offscreen static cache
+  const staticCacheKey = useMemo(() => {
+    const parts: string[] = [mapMode, playerNation, String(provinces.length)];
+    for (let i = 0; i < nationRenderData.length; i++) {
+      const tag = nationRenderData[i].tag;
+      const rgb = nations[tag]?.rgb;
+      parts.push(tag, rgb ? `${rgb[0]},${rgb[1]},${rgb[2]}` : 'd');
+    }
+    if (mapMode === 'diplomacy') {
+      const pNation = nations[playerNation];
+      parts.push('A:', (pNation?.allies ?? []).join(','));
+      parts.push('R:', (pNation?.rivals ?? []).join(','));
+    } else if (mapMode === 'infrastructure' || mapMode === 'military') {
+      let hash = 0;
+      for (let i = 0; i < provinces.length; i++) {
+        const p = provinces[i];
+        if (p.isSea) continue;
+        const v = mapMode === 'infrastructure' ? p.buildings.railway || 0 : p.buildings.fortress || 0;
+        if (v > 0) hash = (hash * 31 + p.id * 7 + v) | 0;
+      }
+      parts.push('H:', String(hash));
+    }
+    return parts.join('|');
+  }, [mapMode, playerNation, provinces, nationRenderData, nations]);
+
+  // Build / refresh offscreen static map canvas (ocean, sea grid, fills, 20-layer taper-fade borders)
+  useEffect(() => {
+    if (staticCacheKeyRef.current === staticCacheKey && staticCacheRef.current) {
+      return;
+    }
+
+    const pad = 40;
+    const originX = worldBounds.minX - pad;
+    const originY = worldBounds.minY - pad;
+    const worldW = worldBounds.width + pad * 2;
+    const worldH = worldBounds.height + pad * 2;
+    const maxDim = Math.max(worldW, worldH);
+    const scale = Math.min(1, MAX_CACHE_DIM / maxDim);
+    const cacheW = Math.max(1, Math.round(worldW * scale));
+    const cacheH = Math.max(1, Math.round(worldH * scale));
+
+    let offCanvas = staticCacheRef.current?.canvas;
+    if (!offCanvas) {
+      offCanvas = document.createElement('canvas');
+    }
+    if (offCanvas.width !== cacheW) offCanvas.width = cacheW;
+    if (offCanvas.height !== cacheH) offCanvas.height = cacheH;
+
+    const octx = offCanvas.getContext('2d');
+    if (!octx) return;
+
+    octx.setTransform(scale, 0, 0, scale, -originX * scale, -originY * scale);
+    octx.lineJoin = 'round';
+    octx.lineCap = 'round';
+
+    // Ocean base
+    octx.fillStyle = '#3a6b8f';
+    octx.fillRect(originX, originY, worldW, worldH);
+
+    // Sea provinces + faint dashed nautical grid
+    octx.save();
+    octx.beginPath();
+    for (let i = 0; i < provinces.length; i++) {
+      const p = provinces[i];
+      if (!p.isSea || !p.points || p.points.length < 3) continue;
+      octx.moveTo(p.points[0][0], p.points[0][1]);
+      for (let k = 1; k < p.points.length; k++) {
+        octx.lineTo(p.points[k][0], p.points[k][1]);
+      }
+      octx.closePath();
+    }
+    octx.fillStyle = '#346386';
+    octx.fill();
+    octx.setLineDash(SEA_GRID_DASH);
+    octx.strokeStyle = 'rgba(165, 210, 240, 0.25)';
+    octx.lineWidth = 0.75;
+    octx.stroke();
+    octx.restore();
+
+    // Land layers
+    if (mapMode === 'political') {
+      const maxGradWidth = 18;
+      const numLayers = 20;
+
+      for (let i = 0; i < nationRenderData.length; i++) {
+        const item = nationRenderData[i];
+        const nat = nations[item.tag];
+        const rgb = nat?.rgb || [140, 150, 165];
+
+        // Rich saturated base national color
+        const fillR = Math.round(rgb[0] * 0.78 + 32);
+        const fillG = Math.round(rgb[1] * 0.78 + 32);
+        const fillB = Math.round(rgb[2] * 0.78 + 30);
+
+        octx.fillStyle = `rgb(${fillR}, ${fillG}, ${fillB})`;
+        octx.fill(item.fillPath);
+
+        // Deeper border hue (pure national tone, no black/gray shadow)
+        const darkR = Math.max(0, Math.min(255, Math.round(rgb[0] * 0.48)));
+        const darkG = Math.max(0, Math.min(255, Math.round(rgb[1] * 0.48)));
+        const darkB = Math.max(0, Math.min(255, Math.round(rgb[2] * 0.48)));
+
+        octx.save();
+        octx.clip(item.fillPath);
+        octx.lineJoin = 'round';
+        octx.lineCap = 'round';
+
+        for (let step = numLayers; step >= 1; step--) {
+          const t = step / numLayers;
+          const width = t * maxGradWidth;
+          const fadeFactor = Math.pow(1 - t, 1.5);
+
+          const rCur = Math.round(fillR + (darkR - fillR) * fadeFactor);
+          const gCur = Math.round(fillG + (darkG - fillG) * fadeFactor);
+          const bCur = Math.round(fillB + (darkB - fillB) * fadeFactor);
+
+          octx.strokeStyle = `rgb(${rCur}, ${gCur}, ${bCur})`;
+          octx.lineWidth = width * 2;
+          octx.stroke(item.landBorderPath);
+        }
+
+        octx.restore();
+      }
+    } else {
+      for (let i = 0; i < provinces.length; i++) {
+        const p = provinces[i];
+        if (p.isSea || !p.points || p.points.length < 3) continue;
+
+        let fillColor = '#475569';
+        if (mapMode === 'terrain') {
+          fillColor = TERRAIN_COLORS[p.terrain] || '#455938';
+        } else if (mapMode === 'economy') {
+          fillColor = (p.resource && RESOURCE_COLORS[p.resource]) || '#475569';
+        } else if (mapMode === 'diplomacy') {
+          if (p.owner === playerNation) fillColor = '#1d4ed8';
+          else if (p.owner && allySet.has(p.owner)) fillColor = '#15803d';
+          else if (p.owner && rivalSet.has(p.owner)) fillColor = '#b91c1c';
+          else fillColor = '#475569';
+        } else if (mapMode === 'infrastructure') {
+          fillColor = (p.buildings.railway || 0) > 0 ? '#15803d' : '#475569';
+        } else if (mapMode === 'military') {
+          fillColor = (p.buildings.fortress || 0) > 0 ? '#701a75' : '#334155';
+        }
+
+        octx.beginPath();
+        octx.moveTo(p.points[0][0], p.points[0][1]);
+        for (let k = 1; k < p.points.length; k++) {
+          octx.lineTo(p.points[k][0], p.points[k][1]);
+        }
+        octx.closePath();
+        octx.fillStyle = fillColor;
+        octx.fill();
+      }
+    }
+
+    staticCacheRef.current = {
+      canvas: offCanvas,
+      originX,
+      originY,
+      worldW,
+      worldH,
+      scale
+    };
+    staticCacheKeyRef.current = staticCacheKey;
+    dirtyRef.current = true;
+  }, [staticCacheKey, worldBounds, provinces, mapMode, nationRenderData, nations, playerNation, allySet, rivalSet]);
+
+  // Clamp camera so the user cannot pan Europe completely off-screen
+  const clampCamera = useCallback((x: number, y: number, zoom: number): CameraState => {
+    const z = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom));
+    const { width, height } = viewportRef.current;
+    const wb = worldBoundsRef.current;
+    const minVisibleX = Math.min(width * 0.25, 220);
+    const minVisibleY = Math.min(height * 0.25, 180);
+
+    const minX = minVisibleX - wb.maxX * z;
+    const maxX = width - minVisibleX - wb.minX * z;
+    const minY = minVisibleY - wb.maxY * z;
+    const maxY = height - minVisibleY - wb.minY * z;
+
+    const clampedX = minX <= maxX ? Math.max(minX, Math.min(maxX, x)) : (minX + maxX) * 0.5;
+    const clampedY = minY <= maxY ? Math.max(minY, Math.min(maxY, y)) : (minY + maxY) * 0.5;
+
+    return { x: clampedX, y: clampedY, zoom: z };
   }, []);
 
-  // Unified Interaction / Click / Tap Handler (Desktop Mouse & iPad Touch)
-  const handleInteractionAt = useCallback((screenX: number, screenY: number, isRightClick = false) => {
-    const [wx, wy] = screenToWorld(screenX, screenY);
+  // Direct DOM tooltip updater (0 React re-renders)
+  const updateTooltip = useCallback(
+    (prov: Province | null, clientX: number, clientY: number) => {
+      const el = tooltipRef.current;
+      if (!el) return;
 
-    // 1. Check Strait Badges Click (Using exact geographic cx/cy)
-    for (const strait of Object.values(straits)) {
-      const p0 = strait.provinces && strait.provinces.length > 0 ? provinceMap.get(strait.provinces[0]) : null;
-      const sx = strait.cx ?? (p0 ? p0.cx : null);
-      const sy = strait.cy ?? (p0 ? p0.cy : null);
-      if (sx !== null && sy !== null) {
-        const dist = Math.hypot(wx - sx, wy - sy);
-        if (dist < 35 / cameraRef.current.zoom) {
-          onSelectStrait(strait);
-          return;
+      if (
+        !prov ||
+        prov.isSea ||
+        isDraggingRef.current ||
+        selectedProvinceRef.current !== null
+      ) {
+        el.style.display = 'none';
+        return;
+      }
+
+      const ownerNat = prov.owner ? nations[prov.owner] : undefined;
+
+      if (tooltipFlagRef.current) {
+        if (ownerNat?.flag) {
+          if (tooltipFlagRef.current.getAttribute('src') !== ownerNat.flag) {
+            tooltipFlagRef.current.setAttribute('src', ownerNat.flag);
+          }
+          tooltipFlagRef.current.style.display = 'block';
+        } else {
+          tooltipFlagRef.current.style.display = 'none';
         }
       }
-    }
+      if (tooltipNameRef.current) tooltipNameRef.current.textContent = prov.name;
+      if (tooltipOwnerRef.current) tooltipOwnerRef.current.textContent = ownerNat ? ownerNat.name : 'Neutral';
+      if (tooltipRegionRef.current) {
+        tooltipRegionRef.current.textContent =
+          prov.region && regions[prov.region] ? regions[prov.region].name : 'Europäisches Territorium';
+      }
+      if (tooltipPopRef.current) {
+        tooltipPopRef.current.textContent = prov.population.toLocaleString('de-DE');
+      }
+      if (tooltipTerrainRef.current) tooltipTerrainRef.current.textContent = prov.terrain;
+      if (tooltipResourceRef.current) tooltipResourceRef.current.textContent = prov.resource || 'Getreide';
+      if (tooltipDefenseRef.current) tooltipDefenseRef.current.textContent = `+${prov.defense}%`;
 
-    // 2. Check Army Click
-    for (const army of armies) {
-      const p = provinceMap.get(army.pid);
-      if (p) {
-        const dist = Math.hypot(wx - p.cx, wy - p.cy);
-        if (dist < 25 / cameraRef.current.zoom) {
-          setSelectedArmyId(army.id);
-          onSelectArmy(army);
-          return;
+      el.style.display = 'block';
+
+      // Clamp tooltip position inside viewport so it never clips off right/bottom edges
+      const tipW = el.offsetWidth || 240;
+      const tipH = el.offsetHeight || 160;
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      let tx = clientX + 16;
+      let ty = clientY + 16;
+      if (tx + tipW + 10 > vw) tx = Math.max(8, clientX - tipW - 14);
+      if (ty + tipH + 10 > vh) ty = Math.max(8, clientY - tipH - 14);
+
+      el.style.transform = `translate3d(${Math.round(tx)}px, ${Math.round(ty)}px, 0)`;
+    },
+    [nations, regions]
+  );
+
+  // Hide tooltip when a province drawer opens
+  useEffect(() => {
+    if (selectedProvince && tooltipRef.current) {
+      tooltipRef.current.style.display = 'none';
+    }
+    dirtyRef.current = true;
+  }, [selectedProvince]);
+
+  // Helper: convert client coordinates to canvas-local CSS pixels
+  const clientToLocal = useCallback((clientX: number, clientY: number): [number, number] => {
+    const canvas = canvasRef.current;
+    if (!canvas) return [clientX, clientY];
+    const rect = canvas.getBoundingClientRect();
+    return [clientX - rect.left, clientY - rect.top];
+  }, []);
+
+  // Transform canvas-local screen coordinates to world coordinates
+  const screenToWorld = useCallback((localX: number, localY: number): [number, number] => {
+    const cam = cameraRef.current;
+    return [(localX - cam.x) / cam.zoom, (localY - cam.y) / cam.zoom];
+  }, []);
+
+  // Spatial-index province hit test (O(1-5) candidates)
+  const hitTestProvince = useCallback(
+    (wx: number, wy: number, includeSea: boolean): Province | null => {
+      const candidates = spatialIndex.queryPoint(wx, wy);
+      if (candidates.length === 0) return null;
+
+      // Land first (reverse order matches draw order)
+      for (let i = candidates.length - 1; i >= 0; i--) {
+        const p = candidates[i];
+        if (p.isSea || !p.points) continue;
+        if (pointInPolygon(wx, wy, p.points)) {
+          return p;
         }
       }
-    }
 
-    // 3. Find Clicked Province (Land first, then Sea)
-    let found: Province | null = null;
-    for (let i = provinces.length - 1; i >= 0; i--) {
-      const p = provinces[i];
-      if (p.isSea) continue;
-      const [bx1, by1, bx2, by2] = p.bbox;
-      if (wx >= bx1 && wx <= bx2 && wy >= by1 && wy <= by2) {
-        if (pointInPoly([wx, wy], p.points)) {
-          found = p;
-          break;
-        }
-      }
-    }
-
-    if (!found) {
-      for (let i = provinces.length - 1; i >= 0; i--) {
-        const p = provinces[i];
-        if (!p.isSea) continue;
-        const [bx1, by1, bx2, by2] = p.bbox;
-        if (wx >= bx1 && wx <= bx2 && wy >= by1 && wy <= by2) {
-          if (pointInPoly([wx, wy], p.points)) {
-            found = p;
-            break;
+      if (includeSea) {
+        for (let i = candidates.length - 1; i >= 0; i--) {
+          const p = candidates[i];
+          if (!p.isSea || !p.points) continue;
+          if (pointInPolygon(wx, wy, p.points)) {
+            return p;
           }
         }
       }
-    }
 
-    // Move command if army selected and right click
-    if (isRightClick && selectedArmyId && onIssueMoveCommand && found) {
-      onIssueMoveCommand(selectedArmyId, found.id);
-      setSelectedArmyId(null);
-      return;
-    }
+      return null;
+    },
+    [spatialIndex]
+  );
 
-    onSelectProvince(found);
-  }, [screenToWorld, straits, provinces, armies, provinceMap, selectedArmyId, onIssueMoveCommand, onSelectProvince, onSelectStrait, onSelectArmy]);
+  // Unified Interaction / Click / Tap Handler (Desktop Mouse & iPad Touch)
+  const handleInteractionAt = useCallback(
+    (localX: number, localY: number, isRightClick = false) => {
+      const [wx, wy] = screenToWorld(localX, localY);
+      const zoom = cameraRef.current.zoom;
 
-  // Handle Mouse Wheel Zoom
-  const handleWheel = (e: React.WheelEvent) => {
-    e.preventDefault();
-    const zoomFactor = e.deltaY < 0 ? 1.15 : 0.85;
-    const newZoom = Math.max(0.25, Math.min(3.5, cameraRef.current.zoom * zoomFactor));
-
-    const mouseX = e.clientX;
-    const mouseY = e.clientY;
-    const worldX = (mouseX - cameraRef.current.x) / cameraRef.current.zoom;
-    const worldY = (mouseY - cameraRef.current.y) / cameraRef.current.zoom;
-
-    setCamera({
-      zoom: newZoom,
-      x: mouseX - worldX * newZoom,
-      y: mouseY - worldY * newZoom
-    });
-  };
-
-  // Mouse Down
-  const handleMouseDown = (e: React.MouseEvent) => {
-    if (e.button === 0 || e.button === 1 || e.button === 2) {
-      setIsDragging(true);
-      setDragStart({ x: e.clientX - cameraRef.current.x, y: e.clientY - cameraRef.current.y });
-    }
-  };
-
-  // Mouse Move
-  const handleMouseMove = (e: React.MouseEvent) => {
-    setMousePos({ x: e.clientX, y: e.clientY });
-
-    if (isDragging) {
-      setCamera(prev => ({
-        ...prev,
-        x: e.clientX - dragStart.x,
-        y: e.clientY - dragStart.y
-      }));
-      return;
-    }
-
-    // Hit Test for Province Hover
-    const [wx, wy] = screenToWorld(e.clientX, e.clientY);
-    let found: Province | null = null;
-
-    for (let i = provinces.length - 1; i >= 0; i--) {
-      const p = provinces[i];
-      if (p.isSea) continue;
-      const [bx1, by1, bx2, by2] = p.bbox;
-      if (wx >= bx1 && wx <= bx2 && wy >= by1 && wy <= by2) {
-        if (pointInPoly([wx, wy], p.points)) {
-          found = p;
-          break;
+      // 1. Strait Badges Click (exact geographic cx/cy)
+      for (let i = 0; i < straitEntries.length; i++) {
+        const entry = straitEntries[i];
+        if (Math.hypot(wx - entry.sx, wy - entry.sy) < 35 / zoom) {
+          audioEngine.playSfx('straitToll');
+          onSelectStrait(entry.strait);
+          return;
         }
       }
-    }
 
-    if (found?.id !== hoveredProvince?.id) {
-      setHoveredProvince(found);
-    }
-  };
-
-  // Mouse Up
-  const handleMouseUp = (e: React.MouseEvent) => {
-    if (isDragging) {
-      const dist = Math.hypot((e.clientX - dragStart.x) - cameraRef.current.x, (e.clientY - dragStart.y) - cameraRef.current.y);
-      setIsDragging(false);
-
-      if (dist < 6) {
-        handleInteractionAt(e.clientX, e.clientY, e.button === 2);
+      // 2. Army Click (matches stacked render positions)
+      if (!isRightClick) {
+        for (let i = 0; i < armyEntries.length; i++) {
+          const entry = armyEntries[i];
+          if (Math.hypot(wx - entry.x, wy - entry.y) < 25 / zoom) {
+            setSelectedArmyId(entry.army.id);
+            audioEngine.playSfx('armySelect');
+            dirtyRef.current = true;
+            onSelectArmy(entry.army);
+            return;
+          }
+        }
       }
-    }
-  };
 
-  // iPad & Tablet Native Touch Event Listeners (passive: false for full WebKit gesture prevention)
+      // 3. Clicked Province (Land first, then Sea)
+      const found = hitTestProvince(wx, wy, true);
+
+      // Right-click move order when an army is selected
+      if (isRightClick && selectedArmyIdRef.current && onIssueMoveCommand && found) {
+        audioEngine.playSfx('armyMove');
+        onIssueMoveCommand(selectedArmyIdRef.current, found.id);
+        setSelectedArmyId(null);
+        dirtyRef.current = true;
+        return;
+      }
+
+      if (found) {
+        audioEngine.playSfx(found.isSea ? 'clickSecondary' : 'click');
+      } else {
+        audioEngine.playSfx('clickSecondary');
+      }
+      onSelectProvince(found);
+      dirtyRef.current = true;
+    },
+    [
+      screenToWorld,
+      straitEntries,
+      armyEntries,
+      hitTestProvince,
+      onIssueMoveCommand,
+      onSelectProvince,
+      onSelectStrait,
+      onSelectArmy
+    ]
+  );
+
+  // Keep latest handleInteractionAt in a ref so touch listeners never re-bind mid-gesture
+  const handleInteractionAtRef = useRef(handleInteractionAt);
+  handleInteractionAtRef.current = handleInteractionAt;
+
+  // ResizeObserver for DPR-correct canvas sizing (never resize canvas inside render loop!)
+  useEffect(() => {
+    const container = containerRef.current;
+    const canvas = canvasRef.current;
+    if (!container || !canvas) return;
+
+    const applySize = () => {
+      const rect = container.getBoundingClientRect();
+      const width = Math.max(1, Math.round(rect.width));
+      const height = Math.max(1, Math.round(rect.height));
+      const dpr = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
+
+      canvas.width = Math.round(width * dpr);
+      canvas.height = Math.round(height * dpr);
+      viewportRef.current = { width, height, dpr };
+      cameraRef.current = clampCamera(cameraRef.current.x, cameraRef.current.y, cameraRef.current.zoom);
+      dirtyRef.current = true;
+    };
+
+    applySize();
+
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(applySize);
+      ro.observe(container);
+    }
+    window.addEventListener('resize', applySize);
+
+    return () => {
+      if (ro) ro.disconnect();
+      window.removeEventListener('resize', applySize);
+    };
+  }, [clampCamera]);
+
+  // Native { passive: false } wheel listener with getBoundingClientRect() offset
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
+
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      const mouseX = e.clientX - rect.left;
+      const mouseY = e.clientY - rect.top;
+
+      const cam = cameraRef.current;
+      const zoomFactor = e.deltaY < 0 ? 1.15 : 0.85;
+      const newZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, cam.zoom * zoomFactor));
+      const worldX = (mouseX - cam.x) / cam.zoom;
+      const worldY = (mouseY - cam.y) / cam.zoom;
+
+      cameraRef.current = clampCamera(mouseX - worldX * newZoom, mouseY - worldY * newZoom, newZoom);
+      dirtyRef.current = true;
+    };
+
+    canvas.addEventListener('wheel', onWheel, { passive: false });
+    return () => {
+      canvas.removeEventListener('wheel', onWheel);
+    };
+  }, [clampCamera]);
+
+  // Mouse handlers (zero React state updates!)
+  const handleMouseDown = useCallback(
+    (e: React.MouseEvent<HTMLCanvasElement>) => {
+      const [localX, localY] = clientToLocal(e.clientX, e.clientY);
+      mouseDownButtonRef.current = e.button;
+      mouseDownPosRef.current = { x: localX, y: localY };
+
+      // Only pan on left or middle mouse button (right-click reserved for army move orders)
+      if (e.button === 0 || e.button === 1) {
+        isDraggingRef.current = true;
+        dragOffsetRef.current = {
+          x: localX - cameraRef.current.x,
+          y: localY - cameraRef.current.y
+        };
+        if (tooltipRef.current) tooltipRef.current.style.display = 'none';
+      }
+    },
+    [clientToLocal]
+  );
+
+  const handleMouseMove = useCallback(
+    (e: React.MouseEvent<HTMLCanvasElement>) => {
+      const [localX, localY] = clientToLocal(e.clientX, e.clientY);
+
+      if (isDraggingRef.current) {
+        cameraRef.current = clampCamera(
+          localX - dragOffsetRef.current.x,
+          localY - dragOffsetRef.current.y,
+          cameraRef.current.zoom
+        );
+        dirtyRef.current = true;
+        if (tooltipRef.current) tooltipRef.current.style.display = 'none';
+        return;
+      }
+
+      const [wx, wy] = screenToWorld(localX, localY);
+      const found = hitTestProvince(wx, wy, false);
+
+      if (found?.id !== hoveredProvinceRef.current?.id) {
+        hoveredProvinceRef.current = found;
+        dirtyRef.current = true;
+      }
+
+      updateTooltip(found, e.clientX, e.clientY);
+    },
+    [clientToLocal, clampCamera, screenToWorld, hitTestProvince, updateTooltip]
+  );
+
+  const handleMouseUp = useCallback(
+    (e: React.MouseEvent<HTMLCanvasElement>) => {
+      const [localX, localY] = clientToLocal(e.clientX, e.clientY);
+      const dist = Math.hypot(
+        localX - mouseDownPosRef.current.x,
+        localY - mouseDownPosRef.current.y
+      );
+
+      if (e.button === 2 && mouseDownButtonRef.current === 2) {
+        if (dist < 10) {
+          handleInteractionAtRef.current(localX, localY, true);
+        }
+        mouseDownButtonRef.current = -1;
+        return;
+      }
+
+      if (isDraggingRef.current) {
+        isDraggingRef.current = false;
+        mouseDownButtonRef.current = -1;
+
+        if (dist < 6) {
+          handleInteractionAtRef.current(localX, localY, false);
+        } else {
+          updateTooltip(hoveredProvinceRef.current, e.clientX, e.clientY);
+        }
+      }
+    },
+    [clientToLocal, updateTooltip]
+  );
+
+  const handleMouseLeave = useCallback(() => {
+    isDraggingRef.current = false;
+    mouseDownButtonRef.current = -1;
+    if (hoveredProvinceRef.current !== null) {
+      hoveredProvinceRef.current = null;
+      dirtyRef.current = true;
+    }
+    if (tooltipRef.current) tooltipRef.current.style.display = 'none';
+  }, []);
+
+  // iPad & Tablet Native Touch Event Listeners (stable binding via handleInteractionAtRef)
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    const getLocal = (clientX: number, clientY: number): [number, number] => {
+      const rect = canvas.getBoundingClientRect();
+      return [clientX - rect.left, clientY - rect.top];
+    };
 
     const onTouchStart = (e: TouchEvent) => {
       e.preventDefault();
 
       if (e.touches.length === 1) {
         const t = e.touches[0];
+        const [lx, ly] = getLocal(t.clientX, t.clientY);
         touchStateRef.current = {
-          startX: t.clientX,
-          startY: t.clientY,
+          startX: lx,
+          startY: ly,
           startTime: Date.now(),
           initialCamX: cameraRef.current.x,
           initialCamY: cameraRef.current.y,
@@ -744,25 +1278,29 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
       } else if (e.touches.length === 2) {
         const t1 = e.touches[0];
         const t2 = e.touches[1];
-        const dist = Math.hypot(t1.clientX - t2.clientX, t1.clientY - t2.clientY);
-        const midX = (t1.clientX + t2.clientX) / 2;
-        const midY = (t1.clientY + t2.clientY) / 2;
-        const [wMidX, wMidY] = screenToWorld(midX, midY);
+        const [x1, y1] = getLocal(t1.clientX, t1.clientY);
+        const [x2, y2] = getLocal(t2.clientX, t2.clientY);
+        const dist = Math.hypot(x1 - x2, y1 - y2);
+        const midX = (x1 + x2) / 2;
+        const midY = (y1 + y2) / 2;
+        const cam = cameraRef.current;
 
         touchStateRef.current = {
           startX: midX,
           startY: midY,
           startTime: Date.now(),
-          initialCamX: cameraRef.current.x,
-          initialCamY: cameraRef.current.y,
+          initialCamX: cam.x,
+          initialCamY: cam.y,
           moved: true,
           isPinch: true,
           initialPinchDist: Math.max(10, dist),
-          initialPinchZoom: cameraRef.current.zoom,
-          wMidX,
-          wMidY
+          initialPinchZoom: cam.zoom,
+          wMidX: (midX - cam.x) / cam.zoom,
+          wMidY: (midY - cam.y) / cam.zoom
         };
-        setHoveredProvince(null);
+        hoveredProvinceRef.current = null;
+        if (tooltipRef.current) tooltipRef.current.style.display = 'none';
+        dirtyRef.current = true;
       }
     };
 
@@ -771,35 +1309,40 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
 
       if (e.touches.length === 1 && !touchStateRef.current.isPinch) {
         const t = e.touches[0];
-        const dx = t.clientX - touchStateRef.current.startX;
-        const dy = t.clientY - touchStateRef.current.startY;
+        const [lx, ly] = getLocal(t.clientX, t.clientY);
+        const dx = lx - touchStateRef.current.startX;
+        const dy = ly - touchStateRef.current.startY;
 
         if (Math.hypot(dx, dy) > 5) {
           touchStateRef.current.moved = true;
-          setHoveredProvince(null);
-          setCamera({
-            zoom: cameraRef.current.zoom,
-            x: touchStateRef.current.initialCamX + dx,
-            y: touchStateRef.current.initialCamY + dy
-          });
+          hoveredProvinceRef.current = null;
+          if (tooltipRef.current) tooltipRef.current.style.display = 'none';
+          cameraRef.current = clampCamera(
+            touchStateRef.current.initialCamX + dx,
+            touchStateRef.current.initialCamY + dy,
+            cameraRef.current.zoom
+          );
+          dirtyRef.current = true;
         }
       } else if (e.touches.length === 2) {
         const t1 = e.touches[0];
         const t2 = e.touches[1];
-        const dist = Math.hypot(t1.clientX - t2.clientX, t1.clientY - t2.clientY);
-        const midX = (t1.clientX + t2.clientX) / 2;
-        const midY = (t1.clientY + t2.clientY) / 2;
+        const [x1, y1] = getLocal(t1.clientX, t1.clientY);
+        const [x2, y2] = getLocal(t2.clientX, t2.clientY);
+        const dist = Math.hypot(x1 - x2, y1 - y2);
+        const midX = (x1 + x2) / 2;
+        const midY = (y1 + y2) / 2;
 
         const ts = touchStateRef.current;
         if (ts.initialPinchDist > 5) {
           const scale = dist / ts.initialPinchDist;
-          const newZoom = Math.max(0.25, Math.min(3.5, ts.initialPinchZoom * scale));
-
-          setCamera({
-            zoom: newZoom,
-            x: midX - ts.wMidX * newZoom,
-            y: midY - ts.wMidY * newZoom
-          });
+          const newZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, ts.initialPinchZoom * scale));
+          cameraRef.current = clampCamera(
+            midX - ts.wMidX * newZoom,
+            midY - ts.wMidY * newZoom,
+            newZoom
+          );
+          dirtyRef.current = true;
         }
       }
     };
@@ -812,15 +1355,16 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
         if (!ts.moved && !ts.isPinch) {
           const duration = Date.now() - ts.startTime;
           if (duration < 500) {
-            handleInteractionAt(ts.startX, ts.startY, false);
+            handleInteractionAtRef.current(ts.startX, ts.startY, false);
           }
         }
         ts.isPinch = false;
         ts.moved = false;
       } else if (e.touches.length === 1) {
         const t = e.touches[0];
-        touchStateRef.current.startX = t.clientX;
-        touchStateRef.current.startY = t.clientY;
+        const [lx, ly] = getLocal(t.clientX, t.clientY);
+        touchStateRef.current.startX = lx;
+        touchStateRef.current.startY = ly;
         touchStateRef.current.initialCamX = cameraRef.current.x;
         touchStateRef.current.initialCamY = cameraRef.current.y;
         touchStateRef.current.isPinch = false;
@@ -839,470 +1383,472 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
       canvas.removeEventListener('touchend', onTouchEnd);
       canvas.removeEventListener('touchcancel', onTouchEnd);
     };
-  }, [screenToWorld, handleInteractionAt]);
+  }, [clampCamera]);
 
-  // Touch & UI Zoom Buttons
-  const handleZoomBy = (factor: number) => {
-    setCamera(prev => {
-      const newZoom = Math.max(0.25, Math.min(3.5, prev.zoom * factor));
-      const cx = window.innerWidth / 2;
-      const cy = window.innerHeight / 2;
-      const wx = (cx - prev.x) / prev.zoom;
-      const wy = (cy - prev.y) / prev.zoom;
-      return {
-        zoom: newZoom,
-        x: cx - wx * newZoom,
-        y: cy - wy * newZoom
-      };
-    });
+  // UI Zoom & Reset Buttons
+  const handleZoomBy = useCallback(
+    (factor: number) => {
+      audioEngine.playSfx('clickSecondary');
+      const cam = cameraRef.current;
+      const newZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, cam.zoom * factor));
+      const { width, height } = viewportRef.current;
+      const cx = width / 2;
+      const cy = height / 2;
+      const wx = (cx - cam.x) / cam.zoom;
+      const wy = (cy - cam.y) / cam.zoom;
+      cameraRef.current = clampCamera(cx - wx * newZoom, cy - wy * newZoom, newZoom);
+      dirtyRef.current = true;
+    },
+    [clampCamera]
+  );
+
+  const handleResetCamera = useCallback(() => {
+    audioEngine.playSfx('clickSecondary');
+    const { width, height } = viewportRef.current;
+    const zoom = 0.55;
+    cameraRef.current = clampCamera(width / 2 - 2400 * zoom, height / 2 - 2400 * zoom, zoom);
+    dirtyRef.current = true;
+  }, [clampCamera]);
+
+  // Mark dirty whenever dynamic render data changes
+  const renderDataRef = useRef({
+    internalBordersPath,
+    landBordersCrispPath,
+    coastalBordersPath,
+    nationLabels,
+    capitalMarkers,
+    straitEntries,
+    armyEntries
+  });
+  renderDataRef.current = {
+    internalBordersPath,
+    landBordersCrispPath,
+    coastalBordersPath,
+    nationLabels,
+    capitalMarkers,
+    straitEntries,
+    armyEntries
   };
 
-  const handleResetCamera = () => {
-    setCamera({
-      x: window.innerWidth / 2 - 2400 * 0.55,
-      y: window.innerHeight / 2 - 2400 * 0.55,
-      zoom: 0.55
-    });
-  };
-
-  // Main Canvas Render Loop (RAF synchronized)
   useEffect(() => {
-    let animId: number;
+    dirtyRef.current = true;
+  }, [
+    internalBordersPath,
+    landBordersCrispPath,
+    coastalBordersPath,
+    nationLabels,
+    capitalMarkers,
+    straitEntries,
+    armyEntries,
+    selectedArmyId,
+    mapMode
+  ]);
 
-    const render = () => {
-      const canvas = canvasRef.current;
-      if (!canvas) return;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
+  // Single persistent requestAnimationFrame render loop
+  // Only draws when dirtyRef.current is true OR an army is actively selected (for the pulsing gold ring)
+  useEffect(() => {
+    let animId = 0;
 
-    // Set canvas dimensions to window size
-    canvas.width = window.innerWidth;
-    canvas.height = window.innerHeight;
+    const renderFrame = (timestamp: number) => {
+      const selArmyId = selectedArmyIdRef.current;
+      const hasAnimatedSelection = selArmyId !== null;
 
-    // Clear background (Dunkleres, kräftigeres Ozeanblau wie gewünscht)
-    ctx.fillStyle = '#3a6b8f';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
+      if (dirtyRef.current || hasAnimatedSelection) {
+        dirtyRef.current = false;
 
-    ctx.save();
-    ctx.translate(camera.x, camera.y);
-    ctx.scale(camera.zoom, camera.zoom);
+        const canvas = canvasRef.current;
+        const ctx = canvas?.getContext('2d');
+        if (canvas && ctx) {
+          const { width, height, dpr } = viewportRef.current;
+          const cam = cameraRef.current;
+          const {
+            internalBordersPath: intPath,
+            landBordersCrispPath: landCrisp,
+            coastalBordersPath: coastPath,
+            nationLabels: nLabels,
+            capitalMarkers: caps,
+            straitEntries: sEntries,
+            armyEntries: aEntries
+          } = renderDataRef.current;
+          const currentMode = mapModeRef.current;
+          const isDarkMode = currentMode === 'diplomacy' || currentMode === 'military';
 
-    // Viewport Culling Bounds in World Space
-    const viewLeft = -camera.x / camera.zoom;
-    const viewTop = -camera.y / camera.zoom;
-    const viewRight = (canvas.width - camera.x) / camera.zoom;
-    const viewBottom = (canvas.height - camera.y) / camera.zoom;
+          // DPR transform (canvas size managed strictly by ResizeObserver)
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // 1. DRAW SEA PROVINCES FIRST (Dunkleres, sattes maritimes Blau)
-    for (const p of provinces) {
-      if (!p.isSea) continue;
-      const [bx1, by1, bx2, by2] = p.bbox;
-      if (bx2 < viewLeft || bx1 > viewRight || by2 < viewTop || by1 > viewBottom) continue;
+          // Ocean background
+          ctx.fillStyle = '#3a6b8f';
+          ctx.fillRect(0, 0, width, height);
 
-      ctx.beginPath();
-      ctx.moveTo(p.points[0][0], p.points[0][1]);
-      for (let k = 1; k < p.points.length; k++) {
-        ctx.lineTo(p.points[k][0], p.points[k][1]);
-      }
-      ctx.closePath();
-      ctx.fillStyle = '#346386';
-      ctx.fill();
+          ctx.save();
+          ctx.translate(cam.x, cam.y);
+          ctx.scale(cam.zoom, cam.zoom);
+          ctx.lineJoin = 'round';
+          ctx.lineCap = 'round';
 
-      // Faint dashed cartographic nautical division lines on darker sea
-      ctx.save();
-      ctx.setLineDash([4, 6]);
-      ctx.strokeStyle = 'rgba(165, 210, 240, 0.25)';
-      ctx.lineWidth = 0.75;
-      ctx.stroke();
-      ctx.restore();
-    }
+          // Viewport culling bounds in world space
+          const viewLeft = -cam.x / cam.zoom;
+          const viewTop = -cam.y / cam.zoom;
+          const viewRight = (width - cam.x) / cam.zoom;
+          const viewBottom = (height - cam.y) / cam.zoom;
 
-    // 1c. MARITIME SHIPPING ROUTES (Gepunktete Handels- und Seerouten wie in Victoria 3)
-    ctx.save();
-    ctx.setLineDash([5, 7]);
-    ctx.strokeStyle = 'rgba(175, 220, 250, 0.40)';
-    ctx.lineWidth = Math.max(0.9, 1.4 / camera.zoom);
-    for (let l = 0; l < SHIPPING_LANES.length; l++) {
-      const lane = SHIPPING_LANES[l];
-      ctx.beginPath();
-      ctx.moveTo(lane[0][0], lane[0][1]);
-      for (let k = 1; k < lane.length; k++) {
-        ctx.lineTo(lane[k][0], lane[k][1]);
-      }
-      ctx.stroke();
+          // 1. BLIT CACHED STATIC MAP (ocean + sea grid + nation fills + 20-layer taper-fade borders)
+          const cache = staticCacheRef.current;
+          if (cache) {
+            ctx.drawImage(cache.canvas, cache.originX, cache.originY, cache.worldW, cache.worldH);
+          }
 
-      // Maritime Waypoint Pips
-      for (let k = 0; k < lane.length; k++) {
-        ctx.beginPath();
-        ctx.arc(lane[k][0], lane[k][1], Math.max(1.5, 2.5 / camera.zoom), 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(215, 240, 255, 0.65)';
-        ctx.fill();
-      }
-    }
-    ctx.restore();
+          // 1b. MARITIME SHIPPING ROUTES
+          ctx.save();
+          ctx.setLineDash(SHIPPING_LANE_DASH);
+          ctx.strokeStyle = 'rgba(175, 220, 250, 0.40)';
+          ctx.lineWidth = Math.max(0.9, 1.4 / cam.zoom);
+          const waypointR = Math.max(1.5, 2.5 / cam.zoom);
+          for (let l = 0; l < SHIPPING_LANES.length; l++) {
+            const lane = SHIPPING_LANES[l];
+            ctx.beginPath();
+            ctx.moveTo(lane[0][0], lane[0][1]);
+            for (let k = 1; k < lane.length; k++) {
+              ctx.lineTo(lane[k][0], lane[k][1]);
+            }
+            ctx.stroke();
 
-    // 1d. SEA REGION LABELS (Subtile maritime Beschriftungen im Victoria 3 Stil)
-    ctx.save();
-    ctx.font = `italic ${Math.max(11, Math.min(20, 16 / camera.zoom))}px 'Cinzel', serif`;
-    ctx.fillStyle = 'rgba(190, 225, 250, 0.48)';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    for (let s = 0; s < SEA_REGIONS.length; s++) {
-      const sea = SEA_REGIONS[s];
-      if (sea.cx >= viewLeft && sea.cx <= viewRight && sea.cy >= viewTop && sea.cy <= viewBottom) {
-        ctx.fillText(sea.name, sea.cx, sea.cy);
-      }
-    }
-    ctx.restore();
+            ctx.fillStyle = 'rgba(215, 240, 255, 0.65)';
+            ctx.beginPath();
+            for (let k = 0; k < lane.length; k++) {
+              ctx.moveTo(lane[k][0] + waypointR, lane[k][1]);
+              ctx.arc(lane[k][0], lane[k][1], waypointR, 0, Math.PI * 2);
+            }
+            ctx.fill();
+          }
+          ctx.restore();
 
-    // 2. DRAW NATIONS & PROVINCES
-    if (mapMode === 'political') {
-      // Authentic Political Map:
-      // - Sattere, kräftige Landesfarben
-      // - Taper-Fade Farbübergang an den Landesgrenzen (kein Schatten!)
-      // - Küsten und Inseln bleiben sauber ohne Innenabdunklung
-      for (let i = 0; i < nationRenderData.length; i++) {
-        const item = nationRenderData[i];
-        const [bx1, by1, bx2, by2] = item.bbox;
-        if (bx2 < viewLeft || bx1 > viewRight || by2 < viewTop || by1 > viewBottom) continue;
-
-        const nat = nations[item.tag];
-        const rgb = nat?.rgb || [140, 150, 165];
-
-        // Kräftigere, dunklere Landesfarben (satter Grundton)
-        const fillR = Math.round(rgb[0] * 0.78 + 32);
-        const fillG = Math.round(rgb[1] * 0.78 + 32);
-        const fillB = Math.round(rgb[2] * 0.78 + 30);
-
-        ctx.fillStyle = `rgb(${fillR}, ${fillG}, ${fillB})`;
-        ctx.fill(item.fillPath);
-
-        // Deutlich dunklere Nuance der reinen Landesfarbe an den Grenzen
-        const darkR = Math.max(0, Math.min(255, Math.round(rgb[0] * 0.48)));
-        const darkG = Math.max(0, Math.min(255, Math.round(rgb[1] * 0.48)));
-        const darkB = Math.max(0, Math.min(255, Math.round(rgb[2] * 0.48)));
-
-        // Clip strictly inside nation polygon so darkening is contained within the country
-        ctx.save();
-        ctx.clip(item.fillPath);
-        ctx.lineJoin = 'round';
-        ctx.lineCap = 'round';
-
-        // Taper Fade: Stufenloser, nahtloser Farbübergang in die tiefere Eigenfarbe
-        // Kein Schatten, keine Transparenz, kein Schwarz/Grau - reine Farbabstufung der Nation
-        const maxGradWidth = Math.max(12, Math.min(24, 18 / Math.pow(camera.zoom, 0.35)));
-        const numLayers = 20;
-        for (let step = numLayers; step >= 1; step--) {
-          const t = step / numLayers;
-          const width = t * maxGradWidth;
-          const fadeFactor = Math.pow(1 - t, 1.5);
-
-          // Nahtloser Taper-Fade-Übergang von der satten Grundfarbe in die dunklere Nuance
-          const rCur = Math.round(fillR + (darkR - fillR) * fadeFactor);
-          const gCur = Math.round(fillG + (darkG - fillG) * fadeFactor);
-          const bCur = Math.round(fillB + (darkB - fillB) * fadeFactor);
-
-          ctx.strokeStyle = `rgb(${rCur}, ${gCur}, ${bCur})`;
-          ctx.lineWidth = width * 2;
-          ctx.stroke(item.landBorderPath);
-        }
-
-        ctx.restore();
-      }
-    } else {
-      // Other map modes (terrain, economy, military, etc.)
-      for (const p of provinces) {
-        if (p.isSea) continue;
-        const [bx1, by1, bx2, by2] = p.bbox;
-        if (bx2 < viewLeft || bx1 > viewRight || by2 < viewTop || by1 > viewBottom) continue;
-
-        ctx.beginPath();
-        ctx.moveTo(p.points[0][0], p.points[0][1]);
-        for (let k = 1; k < p.points.length; k++) {
-          ctx.lineTo(p.points[k][0], p.points[k][1]);
-        }
-        ctx.closePath();
-
-        let fillColor = '#475569';
-        if (mapMode === 'terrain') {
-          fillColor = TERRAIN_COLORS[p.terrain] || '#455938';
-        } else if (mapMode === 'economy') {
-          fillColor = (p.resource && RESOURCE_COLORS[p.resource]) || '#475569';
-        } else if (mapMode === 'diplomacy') {
-          const pNation = nations[playerNation];
-          const isRival = pNation?.rivals?.includes(p.owner);
-          const isAlly = pNation?.allies?.includes(p.owner);
-          if (p.owner === playerNation) fillColor = '#1d4ed8';
-          else if (isAlly) fillColor = '#15803d';
-          else if (isRival) fillColor = '#b91c1c';
-          else fillColor = '#475569';
-        } else if (mapMode === 'infrastructure') {
-          fillColor = (p.buildings.railway || 0) > 0 ? '#15803d' : '#475569';
-        } else if (mapMode === 'military') {
-          fillColor = (p.buildings.fortress || 0) > 0 ? '#701a75' : '#334155';
-        }
-
-        ctx.fillStyle = fillColor;
-        ctx.fill();
-      }
-    }
-
-    // 2b. DRAW INTERNAL PROVINCE BORDERS (Inlandsgrenzen)
-    // Beim Rauszoomen VOLLSTÄNDIG UNSICHTBAR! (zoom <= 1.35)
-    // Nur bei starkem Hineinzoomen (> 1.35) dezent einblenden
-    if (camera.zoom > 1.35) {
-      const zoomT = Math.min(1, (camera.zoom - 1.35) / 0.45);
-      const internalAlpha = zoomT * 0.28;
-      ctx.save();
-      ctx.strokeStyle = `rgba(100, 120, 140, ${internalAlpha})`;
-      ctx.lineWidth = Math.max(0.5, 0.75 / camera.zoom);
-      ctx.stroke(internalBordersPath);
-      ctx.restore();
-    }
-
-    // 2c. CRISP DIVIDING BOUNDARY LINE (Dezente, feine Grenztrennlinie zwischen den Ländern)
-    ctx.save();
-    ctx.strokeStyle = 'rgba(30, 45, 60, 0.50)';
-    ctx.lineWidth = Math.max(0.5, 0.85 / camera.zoom);
-    ctx.stroke(landBordersCrispPath);
-    ctx.restore();
-
-    // 2c-2. DELICATE COASTAL HAIRLINE (Gestochen scharfe Trennlinie zwischen Land und Meer)
-    ctx.save();
-    ctx.strokeStyle = 'rgba(20, 40, 60, 0.65)';
-    ctx.lineWidth = Math.max(0.65, 1.0 / camera.zoom);
-    ctx.stroke(coastalBordersPath);
-    ctx.restore();
-
-    // 2d. HIGHLIGHT HOVERED & SELECTED PROVINCE
-    if (hoveredProvince && !hoveredProvince.isSea) {
-      ctx.save();
-      ctx.beginPath();
-      const pts = hoveredProvince.points;
-      ctx.moveTo(pts[0][0], pts[0][1]);
-      for (let k = 1; k < pts.length; k++) {
-        ctx.lineTo(pts[k][0], pts[k][1]);
-      }
-      ctx.closePath();
-      ctx.strokeStyle = '#2563eb';
-      ctx.lineWidth = 2.5 / camera.zoom;
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    if (selectedProvince && !selectedProvince.isSea) {
-      ctx.save();
-      ctx.beginPath();
-      const pts = selectedProvince.points;
-      ctx.moveTo(pts[0][0], pts[0][1]);
-      for (let k = 1; k < pts.length; k++) {
-        ctx.lineTo(pts[k][0], pts[k][1]);
-      }
-      ctx.closePath();
-      ctx.strokeStyle = '#b45309';
-      ctx.lineWidth = 3.5 / camera.zoom;
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    // 3. DRAW DYNAMIC NATION LABELS (Strictly inside sovereign territory, angled along country shape)
-    if (camera.zoom <= 1.35) {
-      ctx.save();
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-
-      const placedBoxes: { x1: number; y1: number; x2: number; y2: number }[] = [];
-
-      for (let i = 0; i < nationLabels.length; i++) {
-        const nLab = nationLabels[i];
-        if (nLab.cx >= viewLeft && nLab.cx <= viewRight && nLab.cy >= viewTop && nLab.cy <= viewBottom) {
-          // Skip labels whose fitted font size would be too tiny to read at the current zoom level
-          if (nLab.fontSize * camera.zoom < 6.5) continue;
-
-          const fontSize = nLab.fontSize;
-          const tw = nLab.textWidth;
-          const th = fontSize;
-
-          // Axis-aligned bounding box of the rotated label for clean collision avoidance
-          const cosA = Math.abs(Math.cos(nLab.angle));
-          const sinA = Math.abs(Math.sin(nLab.angle));
-          const halfW = (tw * cosA + th * sinA) * 0.5;
-          const halfH = (tw * sinA + th * cosA) * 0.5;
-          const pad = 6;
-          const box = {
-            x1: nLab.cx - halfW - pad,
-            y1: nLab.cy - halfH - pad,
-            x2: nLab.cx + halfW + pad,
-            y2: nLab.cy + halfH + pad
-          };
-
-          let collides = false;
-          for (let b = 0; b < placedBoxes.length; b++) {
-            const pb = placedBoxes[b];
-            if (box.x1 < pb.x2 && box.x2 > pb.x1 && box.y1 < pb.y2 && box.y2 > pb.y1) {
-              collides = true;
-              break;
+          // 1c. SEA REGION LABELS (screen-pixel clamped font size & padded bbox culling)
+          ctx.save();
+          const seaScreenPx = Math.max(10, Math.min(18, 13 * Math.pow(cam.zoom, 0.32)));
+          const seaWorldPx = seaScreenPx / cam.zoom;
+          const seaPadX = 160 / cam.zoom;
+          const seaPadY = 40 / cam.zoom;
+          ctx.font = `italic ${seaWorldPx}px 'Cinzel', serif`;
+          ctx.fillStyle = 'rgba(190, 225, 250, 0.50)';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          for (let s = 0; s < SEA_REGIONS.length; s++) {
+            const sea = SEA_REGIONS[s];
+            if (
+              sea.cx + seaPadX >= viewLeft &&
+              sea.cx - seaPadX <= viewRight &&
+              sea.cy + seaPadY >= viewTop &&
+              sea.cy - seaPadY <= viewBottom
+            ) {
+              ctx.fillText(sea.name, sea.cx, sea.cy);
             }
           }
-          if (collides) continue;
+          ctx.restore();
 
-          placedBoxes.push(box);
+          // 2. INTERNAL PROVINCE BORDERS (hidden when zoomed out <= 1.35)
+          if (cam.zoom > 1.35) {
+            const zoomT = Math.min(1, (cam.zoom - 1.35) / 0.45);
+            const internalAlpha = zoomT * 0.28;
+            ctx.save();
+            ctx.lineJoin = 'round';
+            ctx.lineCap = 'round';
+            ctx.strokeStyle = `rgba(100, 120, 140, ${internalAlpha})`;
+            ctx.lineWidth = Math.max(0.5, 0.75 / cam.zoom);
+            ctx.stroke(intPath);
+            ctx.restore();
+          }
 
-          // Clip strictly inside the nation's polygon so text NEVER spills into neighboring nations or the sea
+          // 2b. CRISP DIVIDING BOUNDARY LINE (razor-sharp at all zooms, round joins)
           ctx.save();
-          ctx.clip(nLab.fillPath);
-          ctx.translate(nLab.cx, nLab.cy);
-          ctx.rotate(nLab.angle);
-
-          ctx.font = `bold ${fontSize}px 'Cinzel', serif`;
-
-          // Subtle warm halo for crisp legibility on both light and dark national colors
-          ctx.strokeStyle = 'rgba(255, 250, 235, 0.55)';
-          ctx.lineWidth = Math.max(1.2, fontSize * 0.08);
           ctx.lineJoin = 'round';
-          ctx.strokeText(nLab.name, 0, 0);
+          ctx.lineCap = 'round';
+          ctx.strokeStyle = 'rgba(30, 45, 60, 0.50)';
+          ctx.lineWidth = Math.max(0.5, 0.85 / cam.zoom);
+          ctx.stroke(landCrisp);
+          ctx.restore();
 
-          // Deep Victoria 3 charcoal/slate typography
-          ctx.fillStyle = 'rgba(20, 28, 40, 0.92)';
-          ctx.fillText(nLab.name, 0, 0);
+          // 2c. DELICATE COASTAL HAIRLINE (round joins)
+          ctx.save();
+          ctx.lineJoin = 'round';
+          ctx.lineCap = 'round';
+          ctx.strokeStyle = 'rgba(20, 40, 60, 0.65)';
+          ctx.lineWidth = Math.max(0.65, 1.0 / cam.zoom);
+          ctx.stroke(coastPath);
+          ctx.restore();
+
+          // 2d. HIGHLIGHT HOVERED & SELECTED PROVINCE
+          const hov = hoveredProvinceRef.current;
+          if (hov && !hov.isSea && hov.points && hov.points.length >= 3) {
+            ctx.save();
+            ctx.lineJoin = 'round';
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            ctx.moveTo(hov.points[0][0], hov.points[0][1]);
+            for (let k = 1; k < hov.points.length; k++) {
+              ctx.lineTo(hov.points[k][0], hov.points[k][1]);
+            }
+            ctx.closePath();
+            ctx.strokeStyle = '#2563eb';
+            ctx.lineWidth = 2.5 / cam.zoom;
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          const sel = selectedProvinceRef.current;
+          if (sel && !sel.isSea && sel.points && sel.points.length >= 3) {
+            ctx.save();
+            ctx.lineJoin = 'round';
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            ctx.moveTo(sel.points[0][0], sel.points[0][1]);
+            for (let k = 1; k < sel.points.length; k++) {
+              ctx.lineTo(sel.points[k][0], sel.points[k][1]);
+            }
+            ctx.closePath();
+            ctx.strokeStyle = '#b45309';
+            ctx.lineWidth = 3.5 / cam.zoom;
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          // 3. DYNAMIC NATION LABELS (smooth cross-fade across zoom 1.20–1.45)
+          if (cam.zoom < 1.45) {
+            const labelAlpha = cam.zoom <= 1.2 ? 1 : Math.max(0, 1 - (cam.zoom - 1.2) / 0.25);
+            if (labelAlpha > 0.01) {
+              ctx.save();
+              ctx.globalAlpha = labelAlpha;
+              ctx.textAlign = 'center';
+              ctx.textBaseline = 'middle';
+              ctx.lineJoin = 'round';
+              ctx.lineCap = 'round';
+
+              const haloColor = isDarkMode
+                ? 'rgba(10, 15, 26, 0.85)'
+                : 'rgba(255, 250, 235, 0.55)';
+              const inkColor = isDarkMode
+                ? 'rgba(241, 245, 249, 0.94)'
+                : 'rgba(20, 28, 40, 0.92)';
+
+              const placedBoxes: { x1: number; y1: number; x2: number; y2: number }[] = [];
+
+              for (let i = 0; i < nLabels.length; i++) {
+                const nLab = nLabels[i];
+                const pad = 6;
+                const boxX1 = nLab.cx - nLab.halfW - pad;
+                const boxY1 = nLab.cy - nLab.halfH - pad;
+                const boxX2 = nLab.cx + nLab.halfW + pad;
+                const boxY2 = nLab.cy + nLab.halfH + pad;
+
+                // Padded bbox culling
+                if (boxX2 < viewLeft || boxX1 > viewRight || boxY2 < viewTop || boxY1 > viewBottom) {
+                  continue;
+                }
+
+                if (nLab.fontSize * cam.zoom < 6.5) continue;
+
+                let collides = false;
+                for (let b = 0; b < placedBoxes.length; b++) {
+                  const pb = placedBoxes[b];
+                  if (boxX1 < pb.x2 && boxX2 > pb.x1 && boxY1 < pb.y2 && boxY2 > pb.y1) {
+                    collides = true;
+                    break;
+                  }
+                }
+                if (collides) continue;
+
+                placedBoxes.push({ x1: boxX1, y1: boxY1, x2: boxX2, y2: boxY2 });
+
+                ctx.save();
+                ctx.clip(nLab.fillPath);
+                ctx.translate(nLab.cx, nLab.cy);
+                ctx.rotate(nLab.angle);
+                ctx.font = `bold ${nLab.fontSize}px 'Cinzel', serif`;
+                ctx.strokeStyle = haloColor;
+                ctx.lineWidth = Math.max(1.2, nLab.fontSize * (isDarkMode ? 0.14 : 0.08));
+                ctx.strokeText(nLab.name, 0, 0);
+                ctx.fillStyle = inkColor;
+                ctx.fillText(nLab.name, 0, 0);
+                ctx.restore();
+              }
+              ctx.restore();
+            }
+          }
+
+          // 4. CAPITAL STARS & MAJOR CITY NAMES (zoom >= 1.45)
+          if (cam.zoom >= 1.45) {
+            const capAlpha = Math.min(1, (cam.zoom - 1.45) / 0.35);
+            const capPad = 120;
+            ctx.save();
+            ctx.font = `600 11px 'Inter', sans-serif`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            for (let i = 0; i < caps.length; i++) {
+              const cap = caps[i];
+              if (
+                cap.cx + capPad < viewLeft ||
+                cap.cx - capPad > viewRight ||
+                cap.cy + capPad < viewTop ||
+                cap.cy - capPad > viewBottom
+              ) {
+                continue;
+              }
+
+              // Star marker circle
+              ctx.beginPath();
+              ctx.arc(cap.cx, cap.cy, 5, 0, Math.PI * 2);
+              ctx.fillStyle = `rgba(245, 158, 11, ${capAlpha})`;
+              ctx.fill();
+              ctx.strokeStyle = `rgba(255, 255, 255, ${capAlpha})`;
+              ctx.lineWidth = 1.5;
+              ctx.stroke();
+
+              // Inner white core
+              ctx.beginPath();
+              ctx.arc(cap.cx, cap.cy, 1.8, 0, Math.PI * 2);
+              ctx.fillStyle = `rgba(255, 255, 255, ${capAlpha})`;
+              ctx.fill();
+
+              // Pill badge with centered middle baseline
+              const textWidth = ctx.measureText(cap.capName).width;
+              const pad = 4;
+              const pillH = 16;
+              const pillY = cap.cy - 8 - pillH;
+              ctx.fillStyle = `rgba(10, 15, 26, ${0.78 * capAlpha})`;
+              ctx.beginPath();
+              ctx.roundRect(cap.cx - textWidth / 2 - pad, pillY, textWidth + pad * 2, pillH, 3);
+              ctx.fill();
+
+              ctx.fillStyle = `rgba(254, 243, 199, ${capAlpha})`;
+              ctx.fillText(cap.capName, cap.cx, pillY + pillH * 0.5);
+            }
+            ctx.restore();
+          }
+
+          // 5. STRATEGIC CHOKEPOINTS & STRAITS BADGES
+          const isDetailedStrait = cam.zoom >= 0.75;
+          const badgeRadius = isDetailedStrait ? 12 : 7;
+          const straitPad = 90;
+          ctx.save();
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          for (let i = 0; i < sEntries.length; i++) {
+            const { strait, sx, sy } = sEntries[i];
+            if (
+              sx + straitPad < viewLeft ||
+              sx - straitPad > viewRight ||
+              sy + straitPad < viewTop ||
+              sy - straitPad > viewBottom
+            ) {
+              continue;
+            }
+
+            ctx.beginPath();
+            ctx.arc(sx, sy, badgeRadius, 0, Math.PI * 2);
+            ctx.fillStyle = strait.isBlockaded ? '#dc2626' : '#d97706';
+            ctx.fill();
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = isDetailedStrait ? 2 : 1;
+            ctx.stroke();
+
+            if (isDetailedStrait) {
+              ctx.font = 'bold 11px sans-serif';
+              ctx.fillStyle = '#ffffff';
+              ctx.fillText(strait.type === 'strait' ? '⚓' : '🌊', sx, sy);
+
+              // Name pill strictly below circle icon with vertically centered text
+              ctx.font = 'bold 11px "Inter", sans-serif';
+              const sName = strait.name;
+              const sWidth = ctx.measureText(sName).width;
+              const pillH = 16;
+              const pillY = sy + badgeRadius + 3;
+              ctx.fillStyle = 'rgba(10, 15, 26, 0.85)';
+              ctx.beginPath();
+              ctx.roundRect(sx - sWidth / 2 - 4, pillY, sWidth + 8, pillH, 3);
+              ctx.fill();
+              ctx.strokeStyle = 'rgba(212, 175, 55, 0.45)';
+              ctx.lineWidth = 0.8;
+              ctx.stroke();
+
+              ctx.fillStyle = '#fef08a';
+              ctx.fillText(sName, sx, pillY + pillH * 0.5);
+            }
+          }
+          ctx.restore();
+
+          // 6. ARMIES (with stacking offsets & pulsing gold selection ring)
+          const pulse = hasAnimatedSelection ? 0.5 + 0.5 * Math.sin(timestamp * 0.007) : 0;
+          const armyPad = 48;
+          ctx.save();
+          ctx.font = 'bold 10px "Inter", sans-serif';
+          ctx.textBaseline = 'middle';
+          for (let i = 0; i < aEntries.length; i++) {
+            const { army, x, y, totalTroops, isPlayer } = aEntries[i];
+            if (
+              x + armyPad < viewLeft ||
+              x - armyPad > viewRight ||
+              y + armyPad < viewTop ||
+              y - armyPad > viewBottom
+            ) {
+              continue;
+            }
+
+            const isSelected = army.id === selArmyId;
+            if (isSelected) {
+              const expand = 3 + pulse * 4;
+              ctx.save();
+              ctx.strokeStyle = `rgba(251, 191, 36, ${0.55 + pulse * 0.45})`;
+              ctx.lineWidth = 2.4;
+              ctx.beginPath();
+              ctx.roundRect(x - 16 - expand, y - 10 - expand, 32 + expand * 2, 20 + expand * 2, 5);
+              ctx.stroke();
+              ctx.restore();
+            }
+
+            ctx.beginPath();
+            ctx.rect(x - 16, y - 10, 32, 20);
+            ctx.fillStyle = isPlayer ? '#1d4ed8' : '#374151';
+            ctx.fill();
+            ctx.strokeStyle = isSelected ? '#fbbf24' : isPlayer ? '#60a5fa' : '#9ca3af';
+            ctx.lineWidth = isSelected ? 2 : 1.5;
+            ctx.stroke();
+
+            ctx.fillStyle = '#ffffff';
+            ctx.textAlign = 'center';
+            ctx.fillText(`${Math.round(totalTroops / 1000)}k`, x, y);
+
+            if (army.isMoving) {
+              ctx.textAlign = 'left';
+              ctx.fillStyle = '#fde047';
+              ctx.fillText('➔', x + 20, y);
+            }
+          }
+          ctx.restore();
 
           ctx.restore();
         }
       }
-      ctx.restore();
-    }
 
-    // 4. DRAW CAPITAL STARS & MAJOR CITY NAMES (Only when zoomed in >= 1.45 to prevent continental clutter)
-    if (camera.zoom >= 1.45) {
-      const capAlpha = Math.min(1, (camera.zoom - 1.45) / 0.35);
-      ctx.save();
-      for (let i = 0; i < capitalMarkers.length; i++) {
-        const cap = capitalMarkers[i];
-        if (cap.cx >= viewLeft && cap.cx <= viewRight && cap.cy >= viewTop && cap.cy <= viewBottom) {
-          // Draw Star Marker Circle
-          ctx.beginPath();
-          ctx.arc(cap.cx, cap.cy, 5, 0, 2 * Math.PI);
-          ctx.fillStyle = `rgba(245, 158, 11, ${capAlpha})`;
-          ctx.fill();
-          ctx.strokeStyle = `rgba(255, 255, 255, ${capAlpha})`;
-          ctx.lineWidth = 1.5;
-          ctx.stroke();
-
-          // Inner white star core
-          ctx.beginPath();
-          ctx.arc(cap.cx, cap.cy, 1.8, 0, 2 * Math.PI);
-          ctx.fillStyle = `rgba(255, 255, 255, ${capAlpha})`;
-          ctx.fill();
-
-          // Label with dark background badge
-          ctx.font = `600 11px 'Inter', sans-serif`;
-          const text = cap.capName;
-          const textWidth = ctx.measureText(text).width;
-          const pad = 4;
-          const labelY = cap.cy - 10;
-
-          ctx.fillStyle = `rgba(10, 15, 26, ${0.75 * capAlpha})`;
-          ctx.beginPath();
-          ctx.roundRect(cap.cx - textWidth / 2 - pad, labelY - 11, textWidth + pad * 2, 14, 3);
-          ctx.fill();
-
-          ctx.fillStyle = `rgba(254, 243, 199, ${capAlpha})`;
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'alphabetic';
-          ctx.fillText(text, cap.cx, labelY);
-        }
-      }
-      ctx.restore();
-    }
-
-    // 5. DRAW STRATEGIC CHOKEPOINTS & STRAITS BADGES (Exact Geographic Placement)
-    const isDetailedStrait = camera.zoom >= 0.75;
-    for (const strait of Object.values(straits)) {
-      const p0 = strait.provinces && strait.provinces.length > 0 ? provinceMap.get(strait.provinces[0]) : null;
-      const sx = strait.cx ?? (p0 ? p0.cx : null);
-      const sy = strait.cy ?? (p0 ? p0.cy : null);
-      if (sx !== null && sy !== null && sx >= viewLeft && sx <= viewRight && sy >= viewTop && sy <= viewBottom) {
-        const badgeRadius = isDetailedStrait ? 12 : 7;
-        // Badge circle
-        ctx.beginPath();
-        ctx.arc(sx, sy, badgeRadius, 0, 2 * Math.PI);
-        ctx.fillStyle = strait.isBlockaded ? '#dc2626' : '#d97706';
-        ctx.fill();
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = isDetailedStrait ? 2 : 1;
-        ctx.stroke();
-
-        if (isDetailedStrait) {
-          // Anchor / River icon text
-          ctx.font = 'bold 11px sans-serif';
-          ctx.fillStyle = '#ffffff';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(strait.type === 'strait' ? '⚓' : '🌊', sx, sy);
-
-          // Name label with dark background badge
-          ctx.font = 'bold 11px "Inter", sans-serif';
-          const sName = strait.name;
-          const sWidth = ctx.measureText(sName).width;
-          ctx.fillStyle = 'rgba(10, 15, 26, 0.85)';
-          ctx.beginPath();
-          ctx.roundRect(sx - sWidth / 2 - 4, sy + 10, sWidth + 8, 15, 3);
-          ctx.fill();
-          ctx.strokeStyle = 'rgba(212, 175, 55, 0.4)';
-          ctx.lineWidth = 0.8;
-          ctx.stroke();
-
-          ctx.fillStyle = '#fef08a';
-          ctx.fillText(sName, sx, sy + 21);
-        }
-      }
-    }
-
-    // 6. DRAW ARMIES
-    for (const army of armies) {
-      const p = provinceMap.get(army.pid);
-      if (p && p.cx >= viewLeft && p.cx <= viewRight && p.cy >= viewTop && p.cy <= viewBottom) {
-        const totalTroops = (army.units.line_infantry || 0) + (army.units.cavalry || 0) + (army.units.artillery || 0) * 10;
-        const isPlayer = (army.nation === playerNation);
-
-        // Army marker
-        ctx.beginPath();
-        ctx.rect(p.cx - 16, p.cy - 10, 32, 20);
-        ctx.fillStyle = isPlayer ? '#1d4ed8' : '#374151';
-        ctx.fill();
-        ctx.strokeStyle = isPlayer ? '#60a5fa' : '#9ca3af';
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-
-        ctx.font = 'bold 10px "Inter", sans-serif';
-        ctx.fillStyle = '#ffffff';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(`${Math.round(totalTroops / 1000)}k`, p.cx, p.cy);
-
-        if (army.isMoving) {
-          ctx.fillText('➔', p.cx + 20, p.cy);
-        }
-      }
-    }
-
-      ctx.restore();
+      animId = requestAnimationFrame(renderFrame);
     };
 
-    animId = requestAnimationFrame(render);
+    animId = requestAnimationFrame(renderFrame);
     return () => cancelAnimationFrame(animId);
-  }, [provinces, nations, regions, straits, armies, camera, mapMode, hoveredProvince, selectedProvince, playerNation, regionLabels, capitalMarkers, provinceMap, nationRenderData, internalBordersPath, landBordersCrispPath, coastalBordersPath, nationLabels]);
+  }, []);
 
   return (
-    <div className="relative w-full h-full overflow-hidden touch-none select-none" onContextMenu={e => e.preventDefault()}>
+    <div
+      ref={containerRef}
+      className="relative w-full h-full overflow-hidden touch-none select-none"
+      onContextMenu={e => e.preventDefault()}
+    >
       <canvas
         ref={canvasRef}
-        className="w-full h-full cursor-grab active:cursor-grabbing touch-none select-none"
-        onWheel={handleWheel}
+        className="w-full h-full cursor-grab active:cursor-grabbing touch-none select-none block"
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}
         onMouseUp={handleMouseUp}
-        onMouseLeave={() => setHoveredProvince(null)}
+        onMouseLeave={handleMouseLeave}
       />
 
       {/* Floating Cartographic Zoom & Pan Controls (Docked Safely on the Left) */}
@@ -1336,53 +1882,50 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
         </button>
       </div>
 
-      {/* Floating Hover Tooltip (Only for Land Provinces & Dismissed when Drawer is Open) */}
-      {hoveredProvince && !isDragging && !selectedProvince && !hoveredProvince.isSea && (
-        <div
-          className="pointer-events-none fixed z-50 imperial-panel p-2.5 rounded shadow-2xl text-xs max-w-xs animate-in fade-in-50 duration-100"
-          style={{
-            left: `${mousePos.x + 16}px`,
-            top: `${mousePos.y + 16}px`,
-            borderColor: 'rgba(212, 175, 55, 0.6)'
-          }}
-        >
-          <div className="flex items-center gap-2 mb-1.5 border-b border-amber-500/30 pb-1">
-            {hoveredProvince.owner && nations[hoveredProvince.owner] && (
-              <img
-                src={nations[hoveredProvince.owner].flag}
-                alt="Flagge"
-                className="w-5 h-3.5 object-cover rounded shadow"
-                onError={(e) => { (e.target as HTMLElement).style.display = 'none'; }}
-              />
-            )}
-            <span className="font-bold text-amber-300 font-royal text-sm">{hoveredProvince.name}</span>
-          </div>
-
-          <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-slate-300 font-sans-ui text-[11px]">
-            <div className="text-slate-400">Herrscherhaus:</div>
-            <div className="font-semibold text-slate-100">
-              {hoveredProvince.owner && nations[hoveredProvince.owner] ? nations[hoveredProvince.owner].name : 'Neutral'}
-            </div>
-
-            <div className="text-slate-400">Region:</div>
-            <div className="text-amber-200">
-              {hoveredProvince.region && regions[hoveredProvince.region] ? regions[hoveredProvince.region].name : 'Europäisches Territorium'}
-            </div>
-
-            <div className="text-slate-400">Bevölkerung:</div>
-            <div className="text-slate-100 font-mono">{hoveredProvince.population.toLocaleString('de-DE')}</div>
-
-            <div className="text-slate-400">Gelände:</div>
-            <div className="capitalize text-emerald-300">{hoveredProvince.terrain}</div>
-
-            <div className="text-slate-400">Handelsgut:</div>
-            <div className="capitalize text-amber-300">{hoveredProvince.resource || 'Getreide'}</div>
-
-            <div className="text-slate-400">Verteidigung:</div>
-            <div className="text-rose-300 font-mono">+{hoveredProvince.defense}%</div>
-          </div>
+      {/* Floating Hover Tooltip (DOM-driven via refs — zero React re-renders on mousemove) */}
+      <div
+        ref={tooltipRef}
+        className="pointer-events-none fixed left-0 top-0 z-50 imperial-panel p-2.5 rounded shadow-2xl text-xs max-w-xs will-change-transform"
+        style={{
+          display: 'none',
+          borderColor: 'rgba(212, 175, 55, 0.6)'
+        }}
+      >
+        <div className="flex items-center gap-2 mb-1.5 border-b border-amber-500/30 pb-1">
+          <img
+            ref={tooltipFlagRef}
+            alt="Flagge"
+            className="w-5 h-3.5 object-cover rounded shadow"
+            style={{ display: 'none' }}
+            onError={e => {
+              (e.target as HTMLElement).style.display = 'none';
+            }}
+          />
+          <span ref={tooltipNameRef} className="font-bold text-amber-300 font-royal text-sm" />
         </div>
-      )}
+
+        <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-slate-300 font-sans-ui text-[11px]">
+          <div className="text-slate-400">Herrscherhaus:</div>
+          <div ref={tooltipOwnerRef} className="font-semibold text-slate-100" />
+
+          <div className="text-slate-400">Region:</div>
+          <div ref={tooltipRegionRef} className="text-amber-200" />
+
+          <div className="text-slate-400">Bevölkerung:</div>
+          <div ref={tooltipPopRef} className="text-slate-100 font-mono" />
+
+          <div className="text-slate-400">Gelände:</div>
+          <div ref={tooltipTerrainRef} className="capitalize text-emerald-300" />
+
+          <div className="text-slate-400">Handelsgut:</div>
+          <div ref={tooltipResourceRef} className="capitalize text-amber-300" />
+
+          <div className="text-slate-400">Verteidigung:</div>
+          <div ref={tooltipDefenseRef} className="text-rose-300 font-mono" />
+        </div>
+      </div>
     </div>
   );
 };
+
+export const MapCanvas = React.memo(MapCanvasInner);

@@ -2,6 +2,9 @@ const fs = require('fs');
 const path = require('path');
 
 const chatFilePath = path.join(__dirname, '../data/chat_history.json');
+const MAX_MESSAGES = 100;
+const MESSAGE_COOLDOWN_MS = 600;
+const FLUSH_DEBOUNCE_MS = 1000;
 
 // Initial system announcement if empty
 const defaultHistory = [
@@ -20,13 +23,15 @@ const defaultHistory = [
 ];
 
 let chatHistory = [];
+let flushTimer = null;
+const lastMessageTime = new Map();
 
 function loadHistory() {
   try {
     if (fs.existsSync(chatFilePath)) {
       const data = JSON.parse(fs.readFileSync(chatFilePath, 'utf8'));
       if (Array.isArray(data) && data.length > 0) {
-        chatHistory = data;
+        chatHistory = data.slice(-MAX_MESSAGES);
         return;
       }
     }
@@ -34,14 +39,31 @@ function loadHistory() {
     console.error('[CHAT] Error loading chat history:', err.message);
   }
   chatHistory = [...defaultHistory];
-  saveHistory();
+  flushHistory();
 }
 
-function saveHistory() {
+function flushHistory() {
   try {
-    fs.writeFileSync(chatFilePath, JSON.stringify(chatHistory.slice(-100), null, 2), 'utf8');
+    const dir = path.dirname(chatFilePath);
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    const tmpPath = `${chatFilePath}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(chatHistory.slice(-MAX_MESSAGES), null, 2), 'utf8');
+    fs.renameSync(tmpPath, chatFilePath);
   } catch (err) {
     console.error('[CHAT] Error saving chat history:', err.message);
+  }
+}
+
+function scheduleSave() {
+  if (flushTimer) return;
+  flushTimer = setTimeout(() => {
+    flushTimer = null;
+    flushHistory();
+  }, FLUSH_DEBOUNCE_MS);
+  if (flushTimer.unref) {
+    flushTimer.unref();
   }
 }
 
@@ -49,12 +71,19 @@ function saveHistory() {
 loadHistory();
 
 function getHistory() {
-  return chatHistory.slice(-100);
+  return chatHistory.slice(-MAX_MESSAGES);
 }
 
 function addMessage({ user, text, simulation }) {
   if (!user) {
     return { success: false, error: 'Nicht angemeldet.' };
+  }
+
+  const userKey = user.id || user.username;
+  const nowMs = Date.now();
+  const lastTime = lastMessageTime.get(userKey) || 0;
+  if (nowMs - lastTime < MESSAGE_COOLDOWN_MS) {
+    return { success: false, error: 'Bitte warte kurz zwischen Depeschen.' };
   }
 
   const cleanText = (text || '').trim();
@@ -64,6 +93,8 @@ function addMessage({ user, text, simulation }) {
   if (cleanText.length > 500) {
     return { success: false, error: 'Nachricht darf maximal 500 Zeichen lang sein.' };
   }
+
+  lastMessageTime.set(userKey, nowMs);
 
   let nationName = 'Reichsunmittelbar';
   let nationColor = 'rgb(148, 163, 184)';
@@ -82,8 +113,8 @@ function addMessage({ user, text, simulation }) {
   const timeString = now.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
 
   const message = {
-    id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-    userId: user.id || user.username,
+    id: `msg_${nowMs}_${Math.random().toString(36).slice(2, 7)}`,
+    userId: userKey,
     username: user.username,
     role: user.role || 'player',
     nationTag: nationTag,
@@ -91,14 +122,14 @@ function addMessage({ user, text, simulation }) {
     nationColor: nationColor,
     text: cleanText,
     timestamp: timeString,
-    time: Date.now()
+    time: nowMs
   };
 
   chatHistory.push(message);
-  if (chatHistory.length > 100) {
-    chatHistory = chatHistory.slice(-100);
+  if (chatHistory.length > MAX_MESSAGES) {
+    chatHistory = chatHistory.slice(-MAX_MESSAGES);
   }
-  saveHistory();
+  scheduleSave();
 
   return { success: true, message };
 }

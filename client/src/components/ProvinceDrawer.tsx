@@ -1,6 +1,208 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { Province, Nation, Region, ConstructionItem } from '../types';
-import { X, Hammer, Coins, TrendingUp, Shield, Users, Landmark, Wheat, Pickaxe, BookOpen, Anchor, Castle, Swords, CheckCircle2, AlertCircle, Waves, Ship } from 'lucide-react';
+import { X, Hammer, Coins, TrendingUp, Shield, Users, Landmark, Wheat, Pickaxe, BookOpen, Anchor, Castle, Swords, AlertCircle, Waves, Ship } from 'lucide-react';
+import { audioEngine } from '../audio/AudioEngine';
+
+type DrawerTab = 'buildings' | 'subsidies' | 'military';
+
+interface BuildingInfo {
+  key: string;
+  name: string;
+  icon: React.ReactNode;
+  maxLevel: number;
+  costs: readonly number[];
+  buildDays: readonly number[];
+  desc: string;
+}
+
+interface MilitaryUnitInfo {
+  type: 'pike_and_shot' | 'cuirassier' | 'harquebusier' | 'field_artillery';
+  name: string;
+  icon: React.ReactNode;
+  cost: number;
+  manpower: number;
+  days: number;
+  stats: string;
+}
+
+interface SubsidyInfo {
+  key: 'agriculture' | 'industry' | 'university' | 'infrastructure';
+  name: string;
+  icon: React.ReactNode;
+  cost: number;
+  effect: string;
+}
+
+// Exact costs, durations, and maxLevel mirrored from server/simulation.js (BUILDING_TYPES)
+const BUILDINGS_INFO: readonly BuildingInfo[] = [
+  {
+    key: 'farm',
+    name: 'Gutshof & Fruchtkammer',
+    icon: <Wheat size={15} className="text-amber-400" />,
+    maxLevel: 4,
+    costs: [100, 220, 480, 950],
+    buildDays: [60, 90, 140, 200],
+    desc: 'Steigert Kornertrag und Bevölkerungswachstum (+10%)'
+  },
+  {
+    key: 'market',
+    name: 'Kaufmannsmarkt & Zollhaus',
+    icon: <Coins size={15} className="text-yellow-400" />,
+    maxLevel: 4,
+    costs: [150, 320, 650, 1300],
+    buildDays: [75, 110, 160, 240],
+    desc: 'Erhöht Steuereinnahmen und Warenumschlag (+12% pro Stufe)'
+  },
+  {
+    key: 'manufactory',
+    name: 'Gewerbe & Werkmanufaktur',
+    icon: <Pickaxe size={15} className="text-emerald-400" />,
+    maxLevel: 4,
+    costs: [250, 550, 1100, 2200],
+    buildDays: [90, 140, 200, 300],
+    desc: 'Produziert Tuch, Eisenwaren und Handelswaren'
+  },
+  {
+    key: 'administration',
+    name: 'Amts- & Rentkammer',
+    icon: <Landmark size={15} className="text-indigo-400" />,
+    maxLevel: 4,
+    costs: [180, 380, 800, 1600],
+    buildDays: [80, 120, 180, 250],
+    desc: 'Senkt Korruption und sichert die landesherrlichen Steuern (+15% pro Stufe)'
+  },
+  {
+    key: 'university',
+    name: 'Gelehrtenakademie',
+    icon: <BookOpen size={15} className="text-sky-400" />,
+    maxLevel: 4,
+    costs: [350, 750, 1500, 3000],
+    buildDays: [120, 180, 260, 365],
+    desc: 'Fördert Staatsphilosophie, Militärtheorie und Technik'
+  },
+  {
+    key: 'barracks',
+    name: 'Zeughaus & Garnison',
+    icon: <Swords size={15} className="text-rose-400" />,
+    maxLevel: 4,
+    costs: [200, 420, 900, 1800],
+    buildDays: [70, 100, 150, 220],
+    desc: 'Beschleunigt die Rekrutierung von Tercios und Musketieren'
+  },
+  {
+    key: 'fortress',
+    name: 'Bastion & Sternschanze',
+    icon: <Shield size={15} className="text-slate-300" />,
+    maxLevel: 4,
+    costs: [300, 700, 1600, 3500],
+    buildDays: [100, 160, 240, 360],
+    desc: 'Widersteht langwierigen Belagerungen und Artilleriefeuer'
+  },
+  {
+    key: 'port',
+    name: 'Kriegs- & Handelshafen',
+    icon: <Anchor size={15} className="text-cyan-400" />,
+    maxLevel: 4,
+    costs: [250, 520, 1100, 2200],
+    buildDays: [90, 130, 190, 280],
+    desc: 'Ermöglicht Bau von Galeonen und Seehandel'
+  },
+  {
+    key: 'castle',
+    name: 'Fürstliche Residenz',
+    icon: <Castle size={15} className="text-purple-400" />,
+    maxLevel: 4,
+    costs: [500, 1200, 2500, 5000],
+    buildDays: [150, 220, 320, 450],
+    desc: 'Steigert dynastisches Ansehen und Herrschaftsanspruch'
+  }
+];
+
+const BUILDING_NAME_MAP: Record<string, string> = BUILDINGS_INFO.reduce<Record<string, string>>(
+  (acc, b) => {
+    acc[b.key] = b.name;
+    return acc;
+  },
+  { railway: 'Eisenbahnstation & Gleisnetz' }
+);
+
+// 1618 Thirty Years' War Historical Military Units (costs & manpower synced to server mapping)
+const MILITARY_UNITS_1618: readonly MilitaryUnitInfo[] = [
+  {
+    type: 'pike_and_shot',
+    name: 'Pikeniere & Musketiere (Tercios)',
+    icon: <Swords size={16} className="text-amber-400" />,
+    cost: 120,
+    manpower: 1000,
+    days: 30,
+    stats: 'Infanterie · Pikenwall & Luntenschlossfeuer · Hoch diszipliniert'
+  },
+  {
+    type: 'cuirassier',
+    name: 'Kürassiere (Schwere Reiterei)',
+    icon: <Shield size={16} className="text-sky-400" />,
+    cost: 220,
+    manpower: 500,
+    days: 45,
+    stats: 'Kavallerie · Dreiviertelharnisch, Pistolen & Pallasch · Mächtiger Ansturm'
+  },
+  {
+    type: 'harquebusier',
+    name: 'Arkebusierreiter & Dragoner',
+    icon: <Users size={16} className="text-emerald-400" />,
+    cost: 220,
+    manpower: 500,
+    days: 35,
+    stats: 'Leichte Kavallerie · Berittene Schützen für Flanken & Aufklärung'
+  },
+  {
+    type: 'field_artillery',
+    name: 'Kartaunen & Feldschlangen',
+    icon: <Hammer size={16} className="text-rose-400" />,
+    cost: 350,
+    manpower: 200,
+    days: 60,
+    stats: 'Artillerie · Bronzekanonen zur Zermürbung von Schanzen & Karrees'
+  }
+];
+
+// 17th Century Subsidies (keys & monthly costs matched to server/simulation.js dailyExpenses * 30)
+const SUBSIDIES_INFO: readonly SubsidyInfo[] = [
+  {
+    key: 'agriculture',
+    name: 'Kornkammervorrat & Agrarstütze',
+    icon: <Wheat size={16} className="text-amber-400" />,
+    cost: 45,
+    effect: '+15% Bevölkerungswachstum & Schutz vor Hungersnöten'
+  },
+  {
+    key: 'industry',
+    name: 'Gewerbe- & Zunftförderung',
+    icon: <Pickaxe size={16} className="text-emerald-400" />,
+    cost: 75,
+    effect: '+20% Manufakturertrag & Produktion von Handelsgütern'
+  },
+  {
+    key: 'university',
+    name: 'Akademie- & Gelehrtenpatronat',
+    icon: <BookOpen size={16} className="text-sky-400" />,
+    cost: 90,
+    effect: 'Fördert Forschung, Staatskunst & akademische Lehre'
+  },
+  {
+    key: 'infrastructure',
+    name: 'Wegebau, Zölle & Infrastruktur',
+    icon: <Coins size={16} className="text-yellow-400" />,
+    cost: 60,
+    effect: '+25% lokales Handelsvolumen, Straßen & schnellerer Nachschub'
+  }
+];
+
+const DRAWER_TABS: readonly { id: DrawerTab; name: string; icon: React.ReactNode }[] = [
+  { id: 'buildings', name: 'Bauwerke', icon: <Hammer size={12} /> },
+  { id: 'subsidies', name: 'Subventionen', icon: <TrendingUp size={12} /> },
+  { id: 'military', name: 'Militär', icon: <Swords size={12} /> }
+];
 
 interface ProvinceDrawerProps {
   province: Province | null;
@@ -14,7 +216,7 @@ interface ProvinceDrawerProps {
   onRecruitUnit: (pid: number, unitType: string) => void;
 }
 
-export const ProvinceDrawer: React.FC<ProvinceDrawerProps> = ({
+const ProvinceDrawerComponent: React.FC<ProvinceDrawerProps> = ({
   province,
   playerNation,
   nations,
@@ -25,22 +227,39 @@ export const ProvinceDrawer: React.FC<ProvinceDrawerProps> = ({
   onToggleSubsidy,
   onRecruitUnit
 }) => {
-  const [activeTab, setActiveTab] = useState<'buildings' | 'subsidies' | 'military'>('buildings');
+  const [activeTab, setActiveTab] = useState<DrawerTab>('buildings');
+
+  const activeBuild = useMemo(
+    () => (province ? constructionQueue.find(q => q.pid === province.id) : undefined),
+    [constructionQueue, province]
+  );
 
   if (!province) return null;
+
+  const handleClose = () => {
+    audioEngine.playSfx('panelClose');
+    onClose();
+  };
+
+  const handleTabChange = (tabId: DrawerTab) => {
+    if (tabId !== activeTab) {
+      audioEngine.playSfx('clickSecondary');
+      setActiveTab(tabId);
+    }
+  };
 
   // SEA PROVINCE VIEW
   if (province.isSea) {
     return (
-      <aside aria-label="Seegebiet Details" className="fixed top-14 right-3 bottom-12 w-88 sm:w-96 z-40 imperial-panel rounded-lg shadow-2xl flex flex-col overflow-hidden animate-in slide-in-from-right duration-200 select-none">
+      <aside aria-label="Seegebiet Details" className="fixed top-14 right-3 bottom-12 w-88 sm:w-96 max-w-[calc(100vw-1.5rem)] z-40 imperial-panel rounded-lg shadow-2xl flex flex-col overflow-hidden animate-slide-in-right select-none">
         {/* Header */}
         <div className="imperial-header p-3.5 flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded bg-cyan-950/70 border border-cyan-500/40 text-cyan-400">
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+            <div className="p-2 rounded bg-cyan-950/70 border border-cyan-500/40 text-cyan-400 shrink-0">
               <Waves size={18} />
             </div>
-            <div>
-              <h2 className="font-royal font-bold text-cyan-300 text-sm md:text-base leading-none">
+            <div className="min-w-0">
+              <h2 className="font-royal font-bold text-cyan-300 text-sm md:text-base leading-none truncate">
                 {province.name || `Seegebiet #${province.id}`}
               </h2>
               <span className="text-[11px] text-slate-300 font-parchment italic mt-0.5 block">
@@ -49,9 +268,10 @@ export const ProvinceDrawer: React.FC<ProvinceDrawerProps> = ({
             </div>
           </div>
           <button
-            onClick={onClose}
-            className="p-1.5 rounded text-slate-400 hover:text-amber-300 hover:bg-slate-800 transition"
+            onClick={handleClose}
+            className="p-1.5 rounded text-slate-400 hover:text-amber-300 hover:bg-slate-800 transition shrink-0"
             title="Schließen"
+            aria-label="Schließen"
           >
             <X size={16} />
           </button>
@@ -84,126 +304,48 @@ export const ProvinceDrawer: React.FC<ProvinceDrawerProps> = ({
   }
 
   // LAND PROVINCE VIEW
-  const isOwner = playerNation && province.owner === playerNation.tag;
+  const isOwner = Boolean(playerNation && province.owner === playerNation.tag);
   const ownerNation = province.owner && nations[province.owner] ? nations[province.owner] : null;
   const regionData = province.region && regions[province.region] ? regions[province.region] : null;
   const regionController = regionData?.controller && nations[regionData.controller] ? nations[regionData.controller] : null;
+  const isOwnRegionControl = Boolean(regionController && playerNation && regionController.tag === playerNation.tag);
 
-  // Active queue item for this province
-  const activeBuild = constructionQueue.find(q => q.pid === province.id);
-
-  // 17th Century Historical Buildings
-  const BUILDINGS_INFO = [
-    { key: 'farm', name: 'Gutshof & Fruchtkammer', icon: <Wheat size={15} className="text-amber-400" />, costBase: 120, daysBase: 60, desc: 'Steigert Kornertrag und Bevölkerungswachstum (+10%)' },
-    { key: 'market', name: 'Kaufmannsmarkt & Zollhaus', icon: <Coins size={15} className="text-yellow-400" />, costBase: 160, daysBase: 75, desc: 'Erhöht Steuereinnahmen und Warenumschlag (+15%)' },
-    { key: 'manufactory', name: 'Gewerbe & Werkmanufaktur', icon: <Pickaxe size={15} className="text-emerald-400" />, costBase: 280, daysBase: 90, desc: 'Produziert Tuch, Eisenwaren und Handelswaren' },
-    { key: 'administration', name: 'Amts- & Rentkammer', icon: <Landmark size={15} className="text-indigo-400" />, costBase: 200, daysBase: 80, desc: 'Senkt Korruption und sichert die landesherrlichen Steuern' },
-    { key: 'university', name: 'Gelehrtenakademie', icon: <BookOpen size={15} className="text-sky-400" />, costBase: 380, daysBase: 120, desc: 'Fördert Staatsphilosophie, Militärtheorie und Technik' },
-    { key: 'barracks', name: 'Zeughaus & Garnison', icon: <Swords size={15} className="text-rose-400" />, costBase: 220, daysBase: 70, desc: 'Beschleunigt die Rekrutierung von Tercios und Musketieren' },
-    { key: 'fortress', name: 'Bastion & Sternschanze', icon: <Shield size={15} className="text-slate-300" />, costBase: 340, daysBase: 100, desc: 'Widersteht langwierigen Belagerungen und Artilleriefeuer' },
-    { key: 'port', name: 'Kriegs- & Handelshafen', icon: <Anchor size={15} className="text-cyan-400" />, costBase: 260, daysBase: 90, desc: 'Ermöglicht Bau von Galeonen und Seehandel' },
-    { key: 'castle', name: 'Fürstliche Residenz', icon: <Castle size={15} className="text-purple-400" />, costBase: 500, daysBase: 150, desc: 'Steigert dynastisches Ansehen und Herrschaftsanspruch' }
-  ];
-
-  // 1618 Thirty Years' War Historical Military Units
-  const MILITARY_UNITS_1618 = [
-    {
-      type: 'pike_and_shot',
-      name: 'Pikeniere & Musketiere (Tercios)',
-      icon: <Swords size={16} className="text-amber-400" />,
-      cost: 150,
-      manpower: 1000,
-      days: 30,
-      stats: 'Infantrie · Pikenwall & Luntenschlossfeuer · Hoch diszipliniert'
-    },
-    {
-      type: 'cuirassier',
-      name: 'Kürassiere (Schwere Reiterei)',
-      icon: <Shield size={16} className="text-sky-400" />,
-      cost: 250,
-      manpower: 500,
-      days: 45,
-      stats: 'Kavallerie · Dreiviertelharnisch, Pistolen & Pallasch · Mächtiger Ansturm'
-    },
-    {
-      type: 'harquebusier',
-      name: 'Arkebusierreiter & Dragoner',
-      icon: <Users size={16} className="text-emerald-400" />,
-      cost: 180,
-      manpower: 600,
-      days: 35,
-      stats: 'Leichte Kavallerie · Berittene Schützen für Flanken & Aufklärung'
-    },
-    {
-      type: 'field_artillery',
-      name: 'Kartaunen & Feldschlangen',
-      icon: <Hammer size={16} className="text-rose-400" />,
-      cost: 320,
-      manpower: 250,
-      days: 60,
-      stats: 'Artillerie · Bronzekanonen zur Zermürbung von Schanzen & Karrees'
-    }
-  ];
-
-  // 17th Century Subsidies
-  const SUBSIDIES_INFO = [
-    {
-      key: 'grain',
-      name: 'Kornkammervorrat & Getreidestütze',
-      icon: <Wheat size={16} className="text-amber-400" />,
-      cost: 20,
-      effect: '+15% Bevölkerungswachstum & Schutz vor Hungersnöten'
-    },
-    {
-      key: 'guilds',
-      name: 'Gewerbe- & Zunftförderung',
-      icon: <Pickaxe size={16} className="text-emerald-400" />,
-      cost: 35,
-      effect: '+20% Manufakturertrag & Produktion von Luxusgütern'
-    },
-    {
-      key: 'trade',
-      name: 'Handelsgilden & Messeprivilegien',
-      icon: <Coins size={16} className="text-yellow-400" />,
-      cost: 25,
-      effect: '+25% lokales Handelsvolumen & Zollerträge'
-    },
-    {
-      key: 'garrison',
-      name: 'Garnisonsbesoldung & Wachtdienst',
-      icon: <Shield size={16} className="text-rose-400" />,
-      cost: 30,
-      effect: '+25% Festungsverteidigung & Erhalt der öffentlichen Ordnung'
-    }
-  ];
+  const activeBuildName = activeBuild
+    ? (BUILDING_NAME_MAP[activeBuild.buildingType] || activeBuild.buildingType)
+    : '';
+  const activeBuildTotalDays = activeBuild ? Math.max(1, activeBuild.totalDays) : 1;
+  const activeBuildProgressPct = activeBuild
+    ? Math.min(100, (activeBuild.progressDays / activeBuildTotalDays) * 100)
+    : 0;
 
   return (
-    <aside aria-label="Provinzdetails" className="fixed top-14 right-3 bottom-12 w-88 sm:w-96 z-40 imperial-panel rounded-lg shadow-2xl flex flex-col overflow-hidden animate-in slide-in-from-right duration-200 select-none">
+    <aside aria-label="Provinzdetails" className="fixed top-14 right-3 bottom-12 w-88 sm:w-96 max-w-[calc(100vw-1.5rem)] z-40 imperial-panel rounded-lg shadow-2xl flex flex-col overflow-hidden animate-slide-in-right select-none">
       {/* Header */}
       <div className="imperial-header p-3.5 flex items-center justify-between">
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2.5 min-w-0 flex-1">
           {ownerNation?.flag && (
             <img
               src={ownerNation.flag}
               alt="Flagge"
-              className="w-7 h-4.5 object-cover rounded shadow border border-amber-400/50"
+              className="w-7 h-4.5 object-cover rounded shadow border border-amber-400/50 shrink-0"
               onError={(e) => { (e.target as HTMLElement).style.display = 'none'; }}
             />
           )}
-          <div>
-            <h2 className="font-royal font-bold text-amber-300 text-sm md:text-base leading-none">
+          <div className="min-w-0">
+            <h2 className="font-royal font-bold text-amber-300 text-sm md:text-base leading-none truncate">
               {province.name}
             </h2>
-            <span className="text-[11px] text-slate-300 font-parchment italic mt-0.5 block">
+            <span className="text-[11px] text-slate-300 font-parchment italic mt-0.5 block truncate">
               {ownerNation ? ownerNation.name : 'Neutrales Territorium'} · {regionData ? regionData.name : 'Region'}
             </span>
           </div>
         </div>
 
         <button
-          onClick={onClose}
-          className="p-1.5 rounded text-slate-400 hover:text-amber-300 hover:bg-slate-800 transition"
+          onClick={handleClose}
+          className="p-1.5 rounded text-slate-400 hover:text-amber-300 hover:bg-slate-800 transition shrink-0"
           title="Schließen"
+          aria-label="Schließen"
         >
           <X size={16} />
         </button>
@@ -211,16 +353,18 @@ export const ProvinceDrawer: React.FC<ProvinceDrawerProps> = ({
 
       {/* Regional Bonus Banner */}
       {regionData && (
-        <div className={`px-3 py-1 text-[11px] flex items-center justify-between border-b ${
-          regionController?.tag === playerNation?.tag
+        <div className={`px-3 py-1 text-[11px] flex items-center justify-between gap-2 border-b ${
+          isOwnRegionControl
             ? 'bg-amber-950/50 border-amber-500/30 text-amber-300 font-semibold'
             : 'bg-slate-950/60 border-slate-800 text-slate-400'
         }`}>
-          <span>Region {regionData.name}</span>
-          <span className="font-mono text-[10px]">
-            {regionController
-              ? `100% Kontrolle ★ Boni aktiv`
-              : `${regionData.controlBreakdown?.[playerNation?.tag || ''] || 0}% Eigene Kontrolle`}
+          <span className="truncate">Region {regionData.name}</span>
+          <span className="font-mono text-[10px] shrink-0">
+            {isOwnRegionControl
+              ? '100% Kontrolle ★ Boni aktiv'
+              : regionController
+                ? `Kontrolle: ${regionController.name}`
+                : `${regionData.controlBreakdown?.[playerNation?.tag || ''] || 0}% Eigene Kontrolle`}
           </span>
         </div>
       )}
@@ -232,7 +376,7 @@ export const ProvinceDrawer: React.FC<ProvinceDrawerProps> = ({
             <Users size={11} /> Bevölkerung
           </div>
           <div className="font-bold text-slate-100 font-mono text-xs mt-0.5">
-            {province.population.toLocaleString('de-DE')}
+            {(province.population ?? 0).toLocaleString('de-DE')}
           </div>
         </div>
 
@@ -241,7 +385,7 @@ export const ProvinceDrawer: React.FC<ProvinceDrawerProps> = ({
             <Shield size={11} /> Festung
           </div>
           <div className="font-bold text-rose-300 font-mono text-xs mt-0.5">
-            +{province.defense}%
+            +{province.defense ?? 0}%
           </div>
         </div>
 
@@ -258,19 +402,19 @@ export const ProvinceDrawer: React.FC<ProvinceDrawerProps> = ({
       {/* Active Construction Alert */}
       {activeBuild && (
         <div className="px-3 py-2 bg-amber-950/60 border-b border-amber-500/40 text-xs">
-          <div className="flex items-center justify-between text-amber-200 font-royal font-bold">
-            <span className="flex items-center gap-1.5">
-              <Hammer size={13} className="text-amber-400 animate-spin-slow" />
-              Bau: {activeBuild.buildingType} (Stufe {activeBuild.targetLevel})
+          <div className="flex items-center justify-between gap-2 text-amber-200 font-royal font-bold">
+            <span className="flex items-center gap-1.5 min-w-0 truncate">
+              <Hammer size={13} className="text-amber-400 animate-pulse shrink-0" />
+              <span className="truncate">Bau: {activeBuildName} (Stufe {activeBuild.targetLevel})</span>
             </span>
-            <span className="font-mono text-[11px] text-amber-400">
-              {activeBuild.progressDays} / {activeBuild.totalDays} Tage
+            <span className="font-mono text-[11px] text-amber-400 shrink-0">
+              {activeBuild.progressDays} / {activeBuildTotalDays} Tage
             </span>
           </div>
           <div className="w-full bg-slate-900 h-1.5 rounded-full overflow-hidden mt-1.5 border border-amber-500/30">
             <div
               className="bg-gradient-to-r from-amber-500 to-amber-300 h-full transition-all duration-300"
-              style={{ width: `${Math.min(100, (activeBuild.progressDays / activeBuild.totalDays) * 100)}%` }}
+              style={{ width: `${activeBuildProgressPct}%` }}
             />
           </div>
         </div>
@@ -278,14 +422,10 @@ export const ProvinceDrawer: React.FC<ProvinceDrawerProps> = ({
 
       {/* Navigation Tabs */}
       <div className="flex border-b border-amber-500/30 bg-slate-950 text-xs font-royal">
-        {[
-          { id: 'buildings', name: 'Bauwerke', icon: <Hammer size={12} /> },
-          { id: 'subsidies', name: 'Subventionen', icon: <TrendingUp size={12} /> },
-          { id: 'military', name: 'Rekrutierung (1618)', icon: <Swords size={12} /> }
-        ].map((tab) => (
+        {DRAWER_TABS.map((tab) => (
           <button
             key={tab.id}
-            onClick={() => setActiveTab(tab.id as any)}
+            onClick={() => handleTabChange(tab.id)}
             className={`flex-1 py-2 font-bold flex items-center justify-center gap-1.5 transition text-[11px] ${
               activeTab === tab.id
                 ? 'text-amber-300 border-b-2 border-amber-400 bg-amber-500/10'
@@ -312,27 +452,28 @@ export const ProvinceDrawer: React.FC<ProvinceDrawerProps> = ({
 
             {BUILDINGS_INFO.map((b) => {
               const currentLvl = (province.buildings && province.buildings[b.key]) || 0;
-              const cost = Math.round(b.costBase * (1 + currentLvl * 0.45));
-              const days = Math.round(b.daysBase * (1 + currentLvl * 0.3));
+              const isMaxLevel = currentLvl >= b.maxLevel;
+              const cost = isMaxLevel ? 0 : b.costs[currentLvl];
+              const days = isMaxLevel ? 0 : b.buildDays[currentLvl];
               const isUnderBuild = activeBuild?.buildingType === b.key;
-              const canAfford = playerNation ? playerNation.treasury >= cost : false;
+              const canAfford = !isMaxLevel && (playerNation ? playerNation.treasury >= cost : false);
 
               return (
                 <div
                   key={b.key}
                   className="p-2.5 rounded imperial-card flex items-center justify-between gap-3 text-xs"
                 >
-                  <div className="flex items-start gap-2.5">
+                  <div className="flex items-start gap-2.5 min-w-0 flex-1">
                     <div className="p-1.5 rounded bg-slate-950 border border-amber-500/30 shrink-0 mt-0.5">
                       {b.icon}
                     </div>
-                    <div>
-                      <div className="flex items-center gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-royal font-bold text-slate-100 text-xs">
                           {b.name}
                         </span>
                         {currentLvl > 0 && (
-                          <span className="px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 text-[10px] font-bold border border-amber-500/30 font-mono">
+                          <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px] font-bold border border-amber-500/30 font-mono">
                             Stufe {currentLvl}
                           </span>
                         )}
@@ -349,9 +490,24 @@ export const ProvinceDrawer: React.FC<ProvinceDrawerProps> = ({
                         <span className="px-2 py-1 rounded bg-amber-500/20 text-amber-300 text-[10px] font-bold border border-amber-500/40 animate-pulse">
                           Im Bau...
                         </span>
+                      ) : isMaxLevel ? (
+                        <button
+                          disabled
+                          className="px-2.5 py-1 rounded imperial-btn text-[11px] font-bold opacity-40 cursor-not-allowed"
+                          title="Maximale Ausbaustufe erreicht"
+                        >
+                          Max. Stufe
+                        </button>
                       ) : (
                         <button
-                          onClick={() => onStartBuild(province.id, b.key)}
+                          onClick={() => {
+                            if (!canAfford || !!activeBuild) {
+                              audioEngine.playSfx('error');
+                              return;
+                            }
+                            audioEngine.playSfx('build');
+                            onStartBuild(province.id, b.key);
+                          }}
                           disabled={!canAfford || !!activeBuild}
                           className="px-2.5 py-1 rounded imperial-btn text-[11px] font-bold disabled:opacity-40 disabled:hover:scale-100"
                           title={!canAfford ? 'Nicht genügend Goldtaler im Staatsschatz' : `${cost} ₳, ${days} Tage`}
@@ -367,7 +523,7 @@ export const ProvinceDrawer: React.FC<ProvinceDrawerProps> = ({
           </div>
         )}
 
-        {/* SUBSIDIES TAB (Fully Interactive!) */}
+        {/* SUBSIDIES TAB */}
         {activeTab === 'subsidies' && (
           <div className="space-y-2">
             <p className="text-[11px] text-slate-400 font-parchment italic px-1">
@@ -375,7 +531,7 @@ export const ProvinceDrawer: React.FC<ProvinceDrawerProps> = ({
             </p>
 
             {SUBSIDIES_INFO.map((sub) => {
-              const isSubsidized = province.subsidies && province.subsidies[sub.key];
+              const isSubsidized = Boolean(province.subsidies && province.subsidies[sub.key]);
 
               return (
                 <div
@@ -384,11 +540,11 @@ export const ProvinceDrawer: React.FC<ProvinceDrawerProps> = ({
                     isSubsidized ? 'border-amber-400/50 bg-amber-950/20 shadow-md' : ''
                   }`}
                 >
-                  <div className="flex items-start gap-2.5">
+                  <div className="flex items-start gap-2.5 min-w-0 flex-1">
                     <div className="p-1.5 rounded bg-slate-950 border border-amber-500/30 shrink-0 mt-0.5">
                       {sub.icon}
                     </div>
-                    <div>
+                    <div className="min-w-0">
                       <div className="font-royal font-bold text-slate-100 text-xs">
                         {sub.name}
                       </div>
@@ -403,8 +559,11 @@ export const ProvinceDrawer: React.FC<ProvinceDrawerProps> = ({
 
                   {isOwner && (
                     <button
-                      onClick={() => onToggleSubsidy(province.id, sub.key)}
-                      className={`px-3 py-1.5 rounded text-xs font-royal font-bold transition shadow ${
+                      onClick={() => {
+                        audioEngine.playSfx('coin');
+                        onToggleSubsidy(province.id, sub.key);
+                      }}
+                      className={`px-3 py-1.5 rounded text-xs font-royal font-bold transition shadow shrink-0 ${
                         isSubsidized
                           ? 'bg-emerald-600 hover:bg-emerald-500 text-white border border-emerald-400'
                           : 'imperial-btn text-slate-300 hover:text-amber-200'
@@ -419,7 +578,7 @@ export const ProvinceDrawer: React.FC<ProvinceDrawerProps> = ({
           </div>
         )}
 
-        {/* MILITARY TAB (1618 Thirty Years' War Historical Units) */}
+        {/* MILITARY TAB */}
         {activeTab === 'military' && (
           <div className="space-y-2.5">
             <div className="p-2.5 rounded bg-slate-950/80 border border-amber-500/30">
@@ -440,12 +599,12 @@ export const ProvinceDrawer: React.FC<ProvinceDrawerProps> = ({
                   className="p-2.5 rounded imperial-card flex flex-col gap-2"
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <div className="p-1.5 rounded bg-slate-950 border border-amber-500/30 text-amber-400">
+                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                      <div className="p-1.5 rounded bg-slate-950 border border-amber-500/30 text-amber-400 shrink-0">
                         {unit.icon}
                       </div>
-                      <div>
-                        <span className="font-royal font-bold text-slate-100 text-xs">
+                      <div className="min-w-0">
+                        <span className="font-royal font-bold text-slate-100 text-xs block">
                           {unit.name}
                         </span>
                         <div className="text-[10px] text-slate-400 font-sans-ui">
@@ -456,7 +615,14 @@ export const ProvinceDrawer: React.FC<ProvinceDrawerProps> = ({
 
                     {isOwner && (
                       <button
-                        onClick={() => onRecruitUnit(province.id, unit.type)}
+                        onClick={() => {
+                          if (!canAfford) {
+                            audioEngine.playSfx('error');
+                            return;
+                          }
+                          audioEngine.playSfx('armySelect');
+                          onRecruitUnit(province.id, unit.type);
+                        }}
                         disabled={!canAfford}
                         className="px-3 py-1 rounded imperial-btn text-xs font-bold shrink-0 disabled:opacity-40"
                         title={!canAfford ? 'Nicht genügend Goldtaler' : 'Regiment aufstellen'}
@@ -478,3 +644,5 @@ export const ProvinceDrawer: React.FC<ProvinceDrawerProps> = ({
     </aside>
   );
 };
+
+export const ProvinceDrawer = React.memo(ProvinceDrawerComponent);
