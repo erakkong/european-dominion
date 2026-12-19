@@ -21,7 +21,287 @@ interface MapCanvasProps {
 
 // Pre-hoisted dash arrays (avoid per-frame allocations)
 const SEA_GRID_DASH: number[] = [4, 6];
-const SHIPPING_LANE_DASH: number[] = [5, 7];
+const SHIPPING_LANE_DASH: number[] = [6, 8];
+const INTERNAL_BORDER_DASH: number[] = [4, 3];
+const ARMY_MOVE_DASH: number[] = [5, 4];
+
+// Deterministic PRNG for procedural paper grain & terrain stipples
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// Lazily generated seamless 256×256 linen/parchment paper grain tile
+let cachedPaperGrainCanvas: HTMLCanvasElement | null = null;
+function getPaperGrainCanvas(): HTMLCanvasElement {
+  if (cachedPaperGrainCanvas) return cachedPaperGrainCanvas;
+  const size = 256;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d');
+  if (!ctx) return c;
+
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
+  const rng = mulberry32(18361914);
+
+  // Subtle warm/cool parchment speckle
+  for (let i = 0; i < size * size; i++) {
+    const idx = i * 4;
+    const n = (rng() - 0.5) * 34;
+    const warm = (rng() - 0.45) * 10;
+    data[idx] = Math.max(0, Math.min(255, 240 + n + warm));
+    data[idx + 1] = Math.max(0, Math.min(255, 234 + n + warm * 0.4));
+    data[idx + 2] = Math.max(0, Math.min(255, 220 + n - warm * 0.6));
+    data[idx + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+
+  // Faint wrapped linen fiber stipples (seamless across tile boundaries)
+  ctx.lineWidth = 0.75;
+  for (let f = 0; f < 420; f++) {
+    const x = rng() * size;
+    const y = rng() * size;
+    const len = 4 + rng() * 14;
+    const isHoriz = rng() > 0.45;
+    const isDark = rng() > 0.38;
+    ctx.strokeStyle = isDark
+      ? `rgba(110, 92, 68, ${0.06 + rng() * 0.08})`
+      : `rgba(255, 250, 236, ${0.10 + rng() * 0.12})`;
+
+    for (let ox = -size; ox <= size; ox += size) {
+      for (let oy = -size; oy <= size; oy += size) {
+        const sx = x + ox;
+        const sy = y + oy;
+        const ex = isHoriz ? sx + len : sx + (rng() - 0.5) * 1.6;
+        const ey = isHoriz ? sy + (rng() - 0.5) * 1.6 : sy + len;
+        if (ex < -2 || sx > size + 2 || ey < -2 || sy > size + 2) continue;
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(ex, ey);
+        ctx.stroke();
+      }
+    }
+  }
+
+  cachedPaperGrainCanvas = c;
+  return c;
+}
+
+// Matte pigment desaturation: ~20% warm parchment blend + gentle contrast shaping
+function toMattePigment(rgb: [number, number, number]): [number, number, number] {
+  const parchR = 214;
+  const parchG = 204;
+  const parchB = 182;
+  const blend = 0.21;
+  const shape = (v: number) => {
+    const n = v / 255;
+    // Gentle mid-tone compression so colors feel like matte atlas oil pigment
+    const curved = 0.5 + (n - 0.5) * 0.88 + Math.sin((n - 0.5) * Math.PI) * 0.04;
+    return Math.max(0, Math.min(255, curved * 255));
+  };
+  return [
+    Math.round(shape(rgb[0] * (1 - blend) + parchR * blend)),
+    Math.round(shape(rgb[1] * (1 - blend) + parchG * blend)),
+    Math.round(shape(rgb[2] * (1 - blend) + parchB * blend))
+  ];
+}
+
+// Manual letter-tracked text measurement & rendering for engraved cartography
+function measureTrackedText(ctx: CanvasRenderingContext2D, text: string, tracking: number): number {
+  if (!text.length) return 0;
+  let total = 0;
+  for (let i = 0; i < text.length; i++) {
+    total += ctx.measureText(text[i]).width;
+  }
+  return total + tracking * (text.length - 1);
+}
+
+function drawTrackedText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  cx: number,
+  cy: number,
+  tracking: number,
+  mode: 'fill' | 'stroke'
+): void {
+  if (!text.length) return;
+  const totalW = measureTrackedText(ctx, text, tracking);
+  let cursorX = cx - totalW * 0.5;
+  const prevAlign = ctx.textAlign;
+  ctx.textAlign = 'left';
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (mode === 'fill') {
+      ctx.fillText(ch, cursorX, cy);
+    } else {
+      ctx.strokeText(ch, cursorX, cy);
+    }
+    cursorX += ctx.measureText(ch).width + tracking;
+  }
+  ctx.textAlign = prevAlign;
+}
+
+// Crisp 5-pointed engraved star path
+function traceFivePointStar(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  outerR: number,
+  innerR: number
+): void {
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const r = i % 2 === 0 ? outerR : innerR;
+    const angle = -Math.PI / 2 + (i * Math.PI) / 5;
+    const x = cx + Math.cos(angle) * r;
+    const y = cy + Math.sin(angle) * r;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+}
+
+// Vector anchor icon for strait medallions
+function drawAnchorIcon(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number): void {
+  ctx.beginPath();
+  // Ring
+  ctx.arc(cx, cy - r * 0.52, r * 0.2, 0, Math.PI * 2);
+  // Shank
+  ctx.moveTo(cx, cy - r * 0.32);
+  ctx.lineTo(cx, cy + r * 0.62);
+  // Crossbar
+  ctx.moveTo(cx - r * 0.42, cy - r * 0.14);
+  ctx.lineTo(cx + r * 0.42, cy - r * 0.14);
+  // Flukes curve
+  ctx.moveTo(cx - r * 0.52, cy + r * 0.18);
+  ctx.quadraticCurveTo(cx - r * 0.42, cy + r * 0.66, cx, cy + r * 0.62);
+  ctx.quadraticCurveTo(cx + r * 0.42, cy + r * 0.66, cx + r * 0.52, cy + r * 0.18);
+  ctx.stroke();
+}
+
+// Vector double-wave icon for river/canal medallions
+function drawWaveIcon(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number): void {
+  for (let row = -1; row <= 1; row += 2) {
+    const y = cy + row * r * 0.22;
+    ctx.beginPath();
+    ctx.moveTo(cx - r * 0.55, y);
+    ctx.quadraticCurveTo(cx - r * 0.27, y - r * 0.26, cx, y);
+    ctx.quadraticCurveTo(cx + r * 0.27, y + r * 0.26, cx + r * 0.55, y);
+    ctx.stroke();
+  }
+}
+
+// Subtle translucent terrain relief hints for Political Mode (static cache only)
+function drawTerrainHintsInPoliticalMode(ctx: CanvasRenderingContext2D, provinces: Province[]): void {
+  for (let i = 0; i < provinces.length; i++) {
+    const p = provinces[i];
+    if (p.isSea || !p.points || p.points.length < 3) continue;
+    const t = p.terrain;
+    if (
+      t !== 'mountains' &&
+      t !== 'hills' &&
+      t !== 'forest' &&
+      t !== 'marsh' &&
+      t !== 'desert' &&
+      t !== 'drylands'
+    ) {
+      continue;
+    }
+
+    const bw = p.bbox[2] - p.bbox[0];
+    const bh = p.bbox[3] - p.bbox[1];
+    if (bw < 10 || bh < 10) continue;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(p.points[0][0], p.points[0][1]);
+    for (let k = 1; k < p.points.length; k++) {
+      ctx.lineTo(p.points[k][0], p.points[k][1]);
+    }
+    ctx.closePath();
+    ctx.clip();
+
+    const rng = mulberry32(p.id * 7919 + 42);
+    const area = bw * bh;
+    const count = Math.max(2, Math.min(28, Math.round(area / 950)));
+
+    if (t === 'mountains') {
+      ctx.strokeStyle = 'rgba(28, 22, 16, 0.14)';
+      ctx.lineWidth = 1.1;
+      for (let m = 0; m < count; m++) {
+        const mx = p.bbox[0] + rng() * bw;
+        const my = p.bbox[1] + rng() * bh;
+        const mw = 5 + rng() * 6;
+        const mh = 4 + rng() * 4.5;
+        ctx.beginPath();
+        ctx.moveTo(mx - mw, my + mh * 0.5);
+        ctx.lineTo(mx, my - mh * 0.5);
+        ctx.lineTo(mx + mw, my + mh * 0.5);
+        ctx.stroke();
+        // Tiny sunlit right-slope hachure
+        ctx.strokeStyle = 'rgba(255, 246, 224, 0.09)';
+        ctx.beginPath();
+        ctx.moveTo(mx + 0.6, my - mh * 0.42);
+        ctx.lineTo(mx + mw * 0.72, my + mh * 0.42);
+        ctx.stroke();
+        ctx.strokeStyle = 'rgba(28, 22, 16, 0.14)';
+      }
+    } else if (t === 'hills') {
+      ctx.strokeStyle = 'rgba(42, 33, 22, 0.10)';
+      ctx.lineWidth = 0.9;
+      for (let m = 0; m < count; m++) {
+        const mx = p.bbox[0] + rng() * bw;
+        const my = p.bbox[1] + rng() * bh;
+        const r = 4 + rng() * 5;
+        ctx.beginPath();
+        ctx.arc(mx, my + r * 0.35, r, Math.PI * 1.15, Math.PI * 1.85);
+        ctx.stroke();
+      }
+    } else if (t === 'forest') {
+      ctx.fillStyle = 'rgba(26, 48, 22, 0.11)';
+      for (let m = 0; m < Math.min(40, count * 2); m++) {
+        const mx = p.bbox[0] + rng() * bw;
+        const my = p.bbox[1] + rng() * bh;
+        const r = 1.4 + rng() * 2.1;
+        ctx.beginPath();
+        ctx.arc(mx, my, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (t === 'desert' || t === 'drylands') {
+      ctx.fillStyle = t === 'desert' ? 'rgba(176, 134, 62, 0.12)' : 'rgba(148, 120, 68, 0.09)';
+      for (let m = 0; m < Math.min(46, count * 2.2); m++) {
+        const mx = p.bbox[0] + rng() * bw;
+        const my = p.bbox[1] + rng() * bh;
+        const r = 0.9 + rng() * 1.2;
+        ctx.beginPath();
+        ctx.arc(mx, my, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (t === 'marsh') {
+      ctx.strokeStyle = 'rgba(26, 56, 58, 0.10)';
+      ctx.lineWidth = 0.85;
+      for (let m = 0; m < count; m++) {
+        const mx = p.bbox[0] + rng() * bw;
+        const my = p.bbox[1] + rng() * bh;
+        const len = 6 + rng() * 9;
+        ctx.beginPath();
+        ctx.moveTo(mx - len * 0.5, my);
+        ctx.lineTo(mx + len * 0.5, my);
+        ctx.stroke();
+      }
+    }
+
+    ctx.restore();
+  }
+}
 
 // Safe GPU dimension cap for offscreen static map cache
 const MAX_CACHE_DIM = 4096;
@@ -114,6 +394,9 @@ interface ArmyRenderEntry {
   y: number;
   totalTroops: number;
   isPlayer: boolean;
+  rgb: [number, number, number];
+  targetX: number | null;
+  targetY: number | null;
 }
 
 interface StraitRenderEntry {
@@ -313,17 +596,23 @@ const MapCanvasInner: React.FC<MapCanvasProps> = ({
         // Spread stacked armies horizontally / slightly staggered so every army is visible & clickable
         const offsetX = count > 1 ? (i - (count - 1) * 0.5) * 38 : 0;
         const offsetY = count > 1 ? (i % 2 === 0 ? -4 : 4) : 0;
+        const natRgb: [number, number, number] = nations[army.nation]?.rgb ?? [102, 92, 78];
+        const targetProv =
+          army.isMoving && army.targetPid != null ? provinceMap.get(army.targetPid) : undefined;
         entries.push({
           army,
           x: p.cx + offsetX,
           y: p.cy + offsetY,
           totalTroops,
-          isPlayer: army.nation === playerNation
+          isPlayer: army.nation === playerNation,
+          rgb: natRgb,
+          targetX: targetProv ? targetProv.cx : null,
+          targetY: targetProv ? targetProv.cy : null
         });
       }
     }
     return entries;
-  }, [armies, provinceMap, playerNation]);
+  }, [armies, provinceMap, playerNation, nations]);
 
   // Pre-calculate National Outer Borders, Coastal Borders, Internal Borders, and Nation Paths
   const {
@@ -331,6 +620,7 @@ const MapCanvasInner: React.FC<MapCanvasProps> = ({
     internalBordersPath,
     landBordersCrispPath,
     coastalBordersPath,
+    allLandPath,
     nationFillPaths,
     sameOwnerAdj
   } = useMemo(() => {
@@ -372,6 +662,7 @@ const MapCanvasInner: React.FC<MapCanvasProps> = ({
     const internalPath = new Path2D();
     const landCrispPath = new Path2D();
     const coastalPath = new Path2D();
+    const combinedLandPath = new Path2D();
 
     for (let i = 0; i < provinces.length; i++) {
       const p = provinces[i];
@@ -383,10 +674,13 @@ const MapCanvasInner: React.FC<MapCanvasProps> = ({
         fillPaths.set(owner, fPath);
       }
       fPath.moveTo(p.points[0][0], p.points[0][1]);
+      combinedLandPath.moveTo(p.points[0][0], p.points[0][1]);
       for (let k = 1; k < p.points.length; k++) {
         fPath.lineTo(p.points[k][0], p.points[k][1]);
+        combinedLandPath.lineTo(p.points[k][0], p.points[k][1]);
       }
       fPath.closePath();
+      combinedLandPath.closePath();
     }
 
     for (const e of edgeMap.values()) {
@@ -482,6 +776,7 @@ const MapCanvasInner: React.FC<MapCanvasProps> = ({
       internalBordersPath: internalPath,
       landBordersCrispPath: landCrispPath,
       coastalBordersPath: coastalPath,
+      allLandPath: combinedLandPath,
       nationFillPaths: fillPaths,
       sameOwnerAdj: adjMap
     };
@@ -604,10 +899,11 @@ const MapCanvasInner: React.FC<MapCanvasProps> = ({
       if (pcaAngle < -maxAngle) pcaAngle = -maxAngle;
 
       const upperName = nat.name.toUpperCase();
-      let widthPerPx = upperName.length * 0.72;
+      let widthPerPx = upperName.length * 0.84;
       if (hitCtx) {
         hitCtx.font = `bold 20px 'Cinzel', serif`;
-        widthPerPx = Math.max(1, hitCtx.measureText(upperName).width) / 20;
+        const tracking20 = 20 * 0.12;
+        widthPerPx = Math.max(1, measureTrackedText(hitCtx, upperName, tracking20)) / 20;
       }
 
       const allCornersInside = (cx: number, cy: number, ang: number, tw: number, fh: number) => {
@@ -760,7 +1056,9 @@ const MapCanvasInner: React.FC<MapCanvasProps> = ({
     return parts.join('|');
   }, [mapMode, playerNation, provinces, nationRenderData, nations]);
 
-  // Build / refresh offscreen static map canvas (ocean, sea grid, fills, 20-layer taper-fade borders)
+  // Build / refresh offscreen static map canvas
+  // (Prussian-slate ocean, coastal bathymetry, land drop shadow, matte pigment fills,
+  //  terrain relief hints, 8-pass warm sepia-ink borders, coastal bevel, paper grain)
   useEffect(() => {
     if (staticCacheKeyRef.current === staticCacheKey && staticCacheRef.current) {
       return;
@@ -790,11 +1088,18 @@ const MapCanvasInner: React.FC<MapCanvasProps> = ({
     octx.lineJoin = 'round';
     octx.lineCap = 'round';
 
-    // Ocean base
-    octx.fillStyle = '#3a6b8f';
+    // 1. Antique Prussian-slate radial ocean gradient
+    const oceanCx = originX + worldW * 0.5;
+    const oceanCy = originY + worldH * 0.48;
+    const oceanR = Math.hypot(worldW, worldH) * 0.56;
+    const oceanGrad = octx.createRadialGradient(oceanCx, oceanCy, oceanR * 0.08, oceanCx, oceanCy, oceanR);
+    oceanGrad.addColorStop(0, '#365970');
+    oceanGrad.addColorStop(0.55, '#274458');
+    oceanGrad.addColorStop(1, '#1b2f40');
+    octx.fillStyle = oceanGrad;
     octx.fillRect(originX, originY, worldW, worldH);
 
-    // Sea provinces + faint dashed nautical grid
+    // 2. Sea provinces + faint engraved dashed nautical grid
     octx.save();
     octx.beginPath();
     for (let i = 0; i < provinces.length; i++) {
@@ -806,58 +1111,104 @@ const MapCanvasInner: React.FC<MapCanvasProps> = ({
       }
       octx.closePath();
     }
-    octx.fillStyle = '#346386';
+    octx.fillStyle = 'rgba(26, 48, 66, 0.22)';
     octx.fill();
     octx.setLineDash(SEA_GRID_DASH);
-    octx.strokeStyle = 'rgba(165, 210, 240, 0.25)';
-    octx.lineWidth = 0.75;
+    octx.strokeStyle = 'rgba(195, 220, 234, 0.14)';
+    octx.lineWidth = 0.7;
     octx.stroke();
     octx.restore();
 
-    // Land layers
+    // 3. Multi-band coastal bathymetry (shallow-water shelf bands BEFORE land fills)
+    octx.save();
+    octx.lineJoin = 'round';
+    octx.lineCap = 'round';
+    const bathyBands: [number, string][] = [
+      [68, 'rgba(98, 148, 174, 0.09)'],
+      [42, 'rgba(116, 166, 190, 0.11)'],
+      [22, 'rgba(142, 188, 208, 0.13)'],
+      [10, 'rgba(176, 212, 226, 0.16)']
+    ];
+    for (let b = 0; b < bathyBands.length; b++) {
+      octx.lineWidth = bathyBands[b][0];
+      octx.strokeStyle = bathyBands[b][1];
+      octx.stroke(coastalBordersPath);
+    }
+    // Faint engraved nautical contour hairline around coastlines
+    octx.lineWidth = 0.9;
+    octx.strokeStyle = 'rgba(215, 234, 244, 0.13)';
+    octx.stroke(coastalBordersPath);
+    octx.restore();
+
+    // 4. Offset land-onto-ocean drop shadow (softly elevates continents off the sea)
+    octx.save();
+    octx.translate(2.2, 2.8);
+    octx.fillStyle = 'rgba(10, 18, 28, 0.34)';
+    octx.fill(allLandPath);
+    octx.restore();
+
+    // 5. Land layers
     if (mapMode === 'political') {
-      const maxGradWidth = 18;
-      const numLayers = 20;
+      // 8 smooth alpha-layered translucent sepia-ink border widths (38px -> 5px, zero banding!)
+      const borderPasses: [number, number][] = [
+        [38, 0.08],
+        [31, 0.09],
+        [25, 0.10],
+        [19, 0.11],
+        [14, 0.12],
+        [10, 0.13],
+        [7, 0.14],
+        [5, 0.14]
+      ];
+      // 3-pass tight inner coastal bevel
+      const coastalBevelPasses: [number, number][] = [
+        [16, 0.06],
+        [8, 0.085],
+        [3, 0.11]
+      ];
 
       for (let i = 0; i < nationRenderData.length; i++) {
         const item = nationRenderData[i];
         const nat = nations[item.tag];
-        const rgb = nat?.rgb || [140, 150, 165];
-
-        // Rich saturated base national color
-        const fillR = Math.round(rgb[0] * 0.78 + 32);
-        const fillG = Math.round(rgb[1] * 0.78 + 32);
-        const fillB = Math.round(rgb[2] * 0.78 + 30);
+        const rawRgb: [number, number, number] = nat?.rgb || [140, 150, 165];
+        const [fillR, fillG, fillB] = toMattePigment(rawRgb);
 
         octx.fillStyle = `rgb(${fillR}, ${fillG}, ${fillB})`;
         octx.fill(item.fillPath);
 
-        // Deeper border hue (pure national tone, no black/gray shadow)
-        const darkR = Math.max(0, Math.min(255, Math.round(rgb[0] * 0.48)));
-        const darkG = Math.max(0, Math.min(255, Math.round(rgb[1] * 0.48)));
-        const darkB = Math.max(0, Math.min(255, Math.round(rgb[2] * 0.48)));
+        // Warm sepia-darkened national pigment for smooth border wash
+        const darkR = Math.max(0, Math.min(255, Math.round(fillR * 0.34 + 14)));
+        const darkG = Math.max(0, Math.min(255, Math.round(fillG * 0.30 + 10)));
+        const darkB = Math.max(0, Math.min(255, Math.round(fillB * 0.25 + 6)));
 
         octx.save();
         octx.clip(item.fillPath);
         octx.lineJoin = 'round';
         octx.lineCap = 'round';
 
-        for (let step = numLayers; step >= 1; step--) {
-          const t = step / numLayers;
-          const width = t * maxGradWidth;
-          const fadeFactor = Math.pow(1 - t, 1.5);
-
-          const rCur = Math.round(fillR + (darkR - fillR) * fadeFactor);
-          const gCur = Math.round(fillG + (darkG - fillG) * fadeFactor);
-          const bCur = Math.round(fillB + (darkB - fillB) * fadeFactor);
-
-          octx.strokeStyle = `rgb(${rCur}, ${gCur}, ${bCur})`;
-          octx.lineWidth = width * 2;
+        for (let step = 0; step < borderPasses.length; step++) {
+          const [lw, alpha] = borderPasses[step];
+          octx.strokeStyle = `rgba(${darkR}, ${darkG}, ${darkB}, ${alpha})`;
+          octx.lineWidth = lw;
           octx.stroke(item.landBorderPath);
+        }
+
+        // Tight inner coastal bevel so coastlines feel grounded like EU4/Vic3
+        for (let step = 0; step < coastalBevelPasses.length; step++) {
+          const [lw, alpha] = coastalBevelPasses[step];
+          octx.strokeStyle = `rgba(28, 24, 18, ${alpha})`;
+          octx.lineWidth = lw;
+          octx.stroke(coastalBordersPath);
         }
 
         octx.restore();
       }
+
+      // Subtle translucent terrain relief hints clipped to land
+      octx.save();
+      octx.clip(allLandPath);
+      drawTerrainHintsInPoliticalMode(octx, provinces);
+      octx.restore();
     } else {
       for (let i = 0; i < provinces.length; i++) {
         const p = provinces[i];
@@ -869,14 +1220,14 @@ const MapCanvasInner: React.FC<MapCanvasProps> = ({
         } else if (mapMode === 'economy') {
           fillColor = (p.resource && RESOURCE_COLORS[p.resource]) || '#475569';
         } else if (mapMode === 'diplomacy') {
-          if (p.owner === playerNation) fillColor = '#1d4ed8';
-          else if (p.owner && allySet.has(p.owner)) fillColor = '#15803d';
-          else if (p.owner && rivalSet.has(p.owner)) fillColor = '#b91c1c';
-          else fillColor = '#475569';
+          if (p.owner === playerNation) fillColor = '#28527a';
+          else if (p.owner && allySet.has(p.owner)) fillColor = '#2c6b48';
+          else if (p.owner && rivalSet.has(p.owner)) fillColor = '#8c2d2d';
+          else fillColor = '#4b4741';
         } else if (mapMode === 'infrastructure') {
-          fillColor = (p.buildings.railway || 0) > 0 ? '#15803d' : '#475569';
+          fillColor = (p.buildings.railway || 0) > 0 ? '#2e6a47' : '#4a4742';
         } else if (mapMode === 'military') {
-          fillColor = (p.buildings.fortress || 0) > 0 ? '#701a75' : '#334155';
+          fillColor = (p.buildings.fortress || 0) > 0 ? '#652d5c' : '#33363b';
         }
 
         octx.beginPath();
@@ -888,6 +1239,35 @@ const MapCanvasInner: React.FC<MapCanvasProps> = ({
         octx.fillStyle = fillColor;
         octx.fill();
       }
+
+      // Lighter inner bevel pass on non-political map modes so they never look flat
+      octx.save();
+      octx.clip(allLandPath);
+      octx.lineJoin = 'round';
+      octx.lineCap = 'round';
+      const lightBevel: [number, number][] = [
+        [20, 0.06],
+        [10, 0.08],
+        [4, 0.11]
+      ];
+      for (let step = 0; step < lightBevel.length; step++) {
+        octx.strokeStyle = `rgba(18, 15, 12, ${lightBevel[step][1]})`;
+        octx.lineWidth = lightBevel[step][0];
+        octx.stroke(landBordersCrispPath);
+        octx.stroke(coastalBordersPath);
+      }
+      octx.restore();
+    }
+
+    // 6. Composite procedural seamless 256×256 linen parchment paper grain over static cache
+    const paperPattern = octx.createPattern(getPaperGrainCanvas(), 'repeat');
+    if (paperPattern) {
+      octx.save();
+      octx.globalCompositeOperation = 'multiply';
+      octx.globalAlpha = 0.22;
+      octx.fillStyle = paperPattern;
+      octx.fillRect(originX, originY, worldW, worldH);
+      octx.restore();
     }
 
     staticCacheRef.current = {
@@ -900,7 +1280,20 @@ const MapCanvasInner: React.FC<MapCanvasProps> = ({
     };
     staticCacheKeyRef.current = staticCacheKey;
     dirtyRef.current = true;
-  }, [staticCacheKey, worldBounds, provinces, mapMode, nationRenderData, nations, playerNation, allySet, rivalSet]);
+  }, [
+    staticCacheKey,
+    worldBounds,
+    provinces,
+    mapMode,
+    nationRenderData,
+    nations,
+    playerNation,
+    allySet,
+    rivalSet,
+    coastalBordersPath,
+    landBordersCrispPath,
+    allLandPath
+  ]);
 
   // Clamp camera so the user cannot pan Europe completely off-screen
   const clampCamera = useCallback((x: number, y: number, zoom: number): CameraState => {
@@ -1448,6 +1841,9 @@ const MapCanvasInner: React.FC<MapCanvasProps> = ({
   // Only draws when dirtyRef.current is true OR an army is actively selected (for the pulsing gold ring)
   useEffect(() => {
     let animId = 0;
+    let screenPaperPattern: CanvasPattern | null = null;
+    const scaledInternalDash: number[] = [4, 3];
+    const scaledMoveDash: number[] = [5, 4];
 
     const renderFrame = (timestamp: number) => {
       const selArmyId = selectedArmyIdRef.current;
@@ -1473,11 +1869,26 @@ const MapCanvasInner: React.FC<MapCanvasProps> = ({
           const currentMode = mapModeRef.current;
           const isDarkMode = currentMode === 'diplomacy' || currentMode === 'military';
 
+          if (!screenPaperPattern) {
+            screenPaperPattern = ctx.createPattern(getPaperGrainCanvas(), 'repeat');
+          }
+
           // DPR transform (canvas size managed strictly by ResizeObserver)
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-          // Ocean background
-          ctx.fillStyle = '#3a6b8f';
+          // Antique Prussian-slate radial ocean background (screen-space fallback beyond map bounds)
+          const bgGrad = ctx.createRadialGradient(
+            width * 0.5,
+            height * 0.48,
+            Math.min(width, height) * 0.08,
+            width * 0.5,
+            height * 0.5,
+            Math.hypot(width, height) * 0.62
+          );
+          bgGrad.addColorStop(0, '#365970');
+          bgGrad.addColorStop(0.6, '#264256');
+          bgGrad.addColorStop(1, '#1b2f40');
+          ctx.fillStyle = bgGrad;
           ctx.fillRect(0, 0, width, height);
 
           ctx.save();
@@ -1492,28 +1903,33 @@ const MapCanvasInner: React.FC<MapCanvasProps> = ({
           const viewRight = (width - cam.x) / cam.zoom;
           const viewBottom = (height - cam.y) / cam.zoom;
 
-          // 1. BLIT CACHED STATIC MAP (ocean + sea grid + nation fills + 20-layer taper-fade borders)
+          // 1. BLIT CACHED STATIC MAP
           const cache = staticCacheRef.current;
           if (cache) {
             ctx.drawImage(cache.canvas, cache.originX, cache.originY, cache.worldW, cache.worldH);
           }
 
-          // 1b. MARITIME SHIPPING ROUTES
+          // 1b. SMOOTH MARITIME SHIPPING ROUTES (quadratic midpoint curves, sepia-ivory dashes)
           ctx.save();
           ctx.setLineDash(SHIPPING_LANE_DASH);
-          ctx.strokeStyle = 'rgba(175, 220, 250, 0.40)';
-          ctx.lineWidth = Math.max(0.9, 1.4 / cam.zoom);
-          const waypointR = Math.max(1.5, 2.5 / cam.zoom);
+          ctx.strokeStyle = 'rgba(222, 212, 186, 0.34)';
+          ctx.lineWidth = Math.max(0.85, 1.3 / cam.zoom);
+          const waypointR = Math.max(1.4, 2.2 / cam.zoom);
           for (let l = 0; l < SHIPPING_LANES.length; l++) {
             const lane = SHIPPING_LANES[l];
+            if (lane.length < 2) continue;
             ctx.beginPath();
             ctx.moveTo(lane[0][0], lane[0][1]);
-            for (let k = 1; k < lane.length; k++) {
-              ctx.lineTo(lane[k][0], lane[k][1]);
+            for (let k = 1; k < lane.length - 1; k++) {
+              const midX = (lane[k][0] + lane[k + 1][0]) * 0.5;
+              const midY = (lane[k][1] + lane[k + 1][1]) * 0.5;
+              ctx.quadraticCurveTo(lane[k][0], lane[k][1], midX, midY);
             }
+            const last = lane[lane.length - 1];
+            ctx.lineTo(last[0], last[1]);
             ctx.stroke();
 
-            ctx.fillStyle = 'rgba(215, 240, 255, 0.65)';
+            ctx.fillStyle = 'rgba(228, 218, 192, 0.48)';
             ctx.beginPath();
             for (let k = 0; k < lane.length; k++) {
               ctx.moveTo(lane[k][0] + waypointR, lane[k][1]);
@@ -1523,14 +1939,15 @@ const MapCanvasInner: React.FC<MapCanvasProps> = ({
           }
           ctx.restore();
 
-          // 1c. SEA REGION LABELS (screen-pixel clamped font size & padded bbox culling)
+          // 1c. SEA REGION LABELS (italic EB Garamond with generous letter tracking)
           ctx.save();
-          const seaScreenPx = Math.max(10, Math.min(18, 13 * Math.pow(cam.zoom, 0.32)));
+          const seaScreenPx = Math.max(11, Math.min(20, 14 * Math.pow(cam.zoom, 0.32)));
           const seaWorldPx = seaScreenPx / cam.zoom;
-          const seaPadX = 160 / cam.zoom;
-          const seaPadY = 40 / cam.zoom;
-          ctx.font = `italic ${seaWorldPx}px 'Cinzel', serif`;
-          ctx.fillStyle = 'rgba(190, 225, 250, 0.50)';
+          const seaTracking = seaWorldPx * 0.14;
+          const seaPadX = 200 / cam.zoom;
+          const seaPadY = 48 / cam.zoom;
+          ctx.font = `italic 400 ${seaWorldPx}px 'EB Garamond', Georgia, serif`;
+          ctx.fillStyle = 'rgba(218, 232, 238, 0.44)';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
           for (let s = 0; s < SEA_REGIONS.length; s++) {
@@ -1541,43 +1958,53 @@ const MapCanvasInner: React.FC<MapCanvasProps> = ({
               sea.cy + seaPadY >= viewTop &&
               sea.cy - seaPadY <= viewBottom
             ) {
-              ctx.fillText(sea.name, sea.cx, sea.cy);
+              drawTrackedText(ctx, sea.name, sea.cx, sea.cy, seaTracking, 'fill');
             }
           }
           ctx.restore();
 
-          // 2. INTERNAL PROVINCE BORDERS (hidden when zoomed out <= 1.35)
-          if (cam.zoom > 1.35) {
-            const zoomT = Math.min(1, (cam.zoom - 1.35) / 0.45);
-            const internalAlpha = zoomT * 0.28;
+          // 2. INTERNAL PROVINCE BORDERS (smooth fade-in from zoom > 0.65 to alpha ~0.26 at 1.45)
+          if (cam.zoom > 0.65) {
+            const zoomT = Math.min(1, (cam.zoom - 0.65) / 0.8);
+            const internalAlpha = zoomT * 0.26;
+            const invZ = 1 / cam.zoom;
+            scaledInternalDash[0] = INTERNAL_BORDER_DASH[0] * invZ;
+            scaledInternalDash[1] = INTERNAL_BORDER_DASH[1] * invZ;
             ctx.save();
             ctx.lineJoin = 'round';
             ctx.lineCap = 'round';
-            ctx.strokeStyle = `rgba(100, 120, 140, ${internalAlpha})`;
-            ctx.lineWidth = Math.max(0.5, 0.75 / cam.zoom);
+            ctx.setLineDash(scaledInternalDash);
+            ctx.strokeStyle = `rgba(30, 24, 18, ${internalAlpha})`;
+            ctx.lineWidth = Math.max(0.45, 0.72 * invZ);
             ctx.stroke(intPath);
             ctx.restore();
           }
 
-          // 2b. CRISP DIVIDING BOUNDARY LINE (razor-sharp at all zooms, round joins)
+          // 2b. DIVIDING NATIONAL BOUNDARY LINE (double-stroke warm sepia ink)
           ctx.save();
           ctx.lineJoin = 'round';
           ctx.lineCap = 'round';
-          ctx.strokeStyle = 'rgba(30, 45, 60, 0.50)';
-          ctx.lineWidth = Math.max(0.5, 0.85 / cam.zoom);
+          ctx.strokeStyle = 'rgba(24, 18, 12, 0.20)';
+          ctx.lineWidth = Math.max(1.4, 2.3 / cam.zoom);
+          ctx.stroke(landCrisp);
+          ctx.strokeStyle = 'rgba(24, 19, 14, 0.78)';
+          ctx.lineWidth = Math.max(0.55, 0.9 / cam.zoom);
           ctx.stroke(landCrisp);
           ctx.restore();
 
-          // 2c. DELICATE COASTAL HAIRLINE (round joins)
+          // 2c. COASTAL INK (subtle ivory inner shore highlight + warm crisp coastal ink)
           ctx.save();
           ctx.lineJoin = 'round';
           ctx.lineCap = 'round';
-          ctx.strokeStyle = 'rgba(20, 40, 60, 0.65)';
-          ctx.lineWidth = Math.max(0.65, 1.0 / cam.zoom);
+          ctx.strokeStyle = 'rgba(235, 228, 206, 0.18)';
+          ctx.lineWidth = Math.max(1.5, 2.4 / cam.zoom);
+          ctx.stroke(coastPath);
+          ctx.strokeStyle = 'rgba(18, 24, 28, 0.84)';
+          ctx.lineWidth = Math.max(0.65, 1.05 / cam.zoom);
           ctx.stroke(coastPath);
           ctx.restore();
 
-          // 2d. HIGHLIGHT HOVERED & SELECTED PROVINCE
+          // 2d. HIGHLIGHT HOVERED & SELECTED PROVINCE (warm parchment wash + double-stroke antique brass)
           const hov = hoveredProvinceRef.current;
           if (hov && !hov.isSea && hov.points && hov.points.length >= 3) {
             ctx.save();
@@ -1589,8 +2016,13 @@ const MapCanvasInner: React.FC<MapCanvasProps> = ({
               ctx.lineTo(hov.points[k][0], hov.points[k][1]);
             }
             ctx.closePath();
-            ctx.strokeStyle = '#2563eb';
-            ctx.lineWidth = 2.5 / cam.zoom;
+            ctx.fillStyle = 'rgba(255, 242, 200, 0.14)';
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(20, 16, 12, 0.72)';
+            ctx.lineWidth = 3.2 / cam.zoom;
+            ctx.stroke();
+            ctx.strokeStyle = 'rgba(218, 186, 112, 0.92)';
+            ctx.lineWidth = 1.4 / cam.zoom;
             ctx.stroke();
             ctx.restore();
           }
@@ -1606,81 +2038,97 @@ const MapCanvasInner: React.FC<MapCanvasProps> = ({
               ctx.lineTo(sel.points[k][0], sel.points[k][1]);
             }
             ctx.closePath();
-            ctx.strokeStyle = '#b45309';
-            ctx.lineWidth = 3.5 / cam.zoom;
+            ctx.fillStyle = 'rgba(255, 242, 200, 0.20)';
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(20, 14, 10, 0.84)';
+            ctx.lineWidth = 4.4 / cam.zoom;
+            ctx.stroke();
+            ctx.strokeStyle = '#d4af57';
+            ctx.lineWidth = 2.0 / cam.zoom;
             ctx.stroke();
             ctx.restore();
           }
 
-          // 3. DYNAMIC NATION LABELS (smooth cross-fade across zoom 1.20–1.45)
-          if (cam.zoom < 1.45) {
-            const labelAlpha = cam.zoom <= 1.2 ? 1 : Math.max(0, 1 - (cam.zoom - 1.2) / 0.25);
-            if (labelAlpha > 0.01) {
+          // 3. ENGRAVED NATION LABELS (tracked Cinzel, etched highlight + multiply sepia ink, 0.15 watermark on zoom-in)
+          const labelAlpha =
+            cam.zoom <= 1.2
+              ? 1
+              : Math.max(0.15, 1 - ((cam.zoom - 1.2) / 0.55) * 0.85);
+          if (labelAlpha > 0.01) {
+            ctx.save();
+            ctx.globalAlpha = labelAlpha;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.lineJoin = 'round';
+            ctx.lineCap = 'round';
+
+            const placedBoxes: { x1: number; y1: number; x2: number; y2: number }[] = [];
+
+            for (let i = 0; i < nLabels.length; i++) {
+              const nLab = nLabels[i];
+              const pad = 6;
+              const boxX1 = nLab.cx - nLab.halfW - pad;
+              const boxY1 = nLab.cy - nLab.halfH - pad;
+              const boxX2 = nLab.cx + nLab.halfW + pad;
+              const boxY2 = nLab.cy + nLab.halfH + pad;
+
+              // Padded bbox culling
+              if (boxX2 < viewLeft || boxX1 > viewRight || boxY2 < viewTop || boxY1 > viewBottom) {
+                continue;
+              }
+
+              if (nLab.fontSize * cam.zoom < 6.5) continue;
+
+              let collides = false;
+              for (let b = 0; b < placedBoxes.length; b++) {
+                const pb = placedBoxes[b];
+                if (boxX1 < pb.x2 && boxX2 > pb.x1 && boxY1 < pb.y2 && boxY2 > pb.y1) {
+                  collides = true;
+                  break;
+                }
+              }
+              if (collides) continue;
+
+              placedBoxes.push({ x1: boxX1, y1: boxY1, x2: boxX2, y2: boxY2 });
+
+              const tracking = nLab.fontSize * 0.12;
               ctx.save();
-              ctx.globalAlpha = labelAlpha;
-              ctx.textAlign = 'center';
-              ctx.textBaseline = 'middle';
-              ctx.lineJoin = 'round';
-              ctx.lineCap = 'round';
+              ctx.clip(nLab.fillPath);
+              ctx.translate(nLab.cx, nLab.cy);
+              ctx.rotate(nLab.angle);
+              ctx.font = `700 ${nLab.fontSize}px 'Cinzel', Georgia, serif`;
 
-              const haloColor = isDarkMode
-                ? 'rgba(10, 15, 26, 0.85)'
-                : 'rgba(255, 250, 235, 0.55)';
-              const inkColor = isDarkMode
-                ? 'rgba(241, 245, 249, 0.94)'
-                : 'rgba(20, 28, 40, 0.92)';
-
-              const placedBoxes: { x1: number; y1: number; x2: number; y2: number }[] = [];
-
-              for (let i = 0; i < nLabels.length; i++) {
-                const nLab = nLabels[i];
-                const pad = 6;
-                const boxX1 = nLab.cx - nLab.halfW - pad;
-                const boxY1 = nLab.cy - nLab.halfH - pad;
-                const boxX2 = nLab.cx + nLab.halfW + pad;
-                const boxY2 = nLab.cy + nLab.halfH + pad;
-
-                // Padded bbox culling
-                if (boxX2 < viewLeft || boxX1 > viewRight || boxY2 < viewTop || boxY1 > viewBottom) {
-                  continue;
-                }
-
-                if (nLab.fontSize * cam.zoom < 6.5) continue;
-
-                let collides = false;
-                for (let b = 0; b < placedBoxes.length; b++) {
-                  const pb = placedBoxes[b];
-                  if (boxX1 < pb.x2 && boxX2 > pb.x1 && boxY1 < pb.y2 && boxY2 > pb.y1) {
-                    collides = true;
-                    break;
-                  }
-                }
-                if (collides) continue;
-
-                placedBoxes.push({ x1: boxX1, y1: boxY1, x2: boxX2, y2: boxY2 });
-
-                ctx.save();
-                ctx.clip(nLab.fillPath);
-                ctx.translate(nLab.cx, nLab.cy);
-                ctx.rotate(nLab.angle);
-                ctx.font = `bold ${nLab.fontSize}px 'Cinzel', serif`;
-                ctx.strokeStyle = haloColor;
-                ctx.lineWidth = Math.max(1.2, nLab.fontSize * (isDarkMode ? 0.14 : 0.08));
-                ctx.strokeText(nLab.name, 0, 0);
-                ctx.fillStyle = inkColor;
-                ctx.fillText(nLab.name, 0, 0);
-                ctx.restore();
+              if (isDarkMode) {
+                ctx.strokeStyle = 'rgba(12, 10, 8, 0.78)';
+                ctx.lineWidth = Math.max(1.2, nLab.fontSize * 0.13);
+                drawTrackedText(ctx, nLab.name, 0, 0, tracking, 'stroke');
+                ctx.fillStyle = 'rgba(238, 228, 206, 0.90)';
+                drawTrackedText(ctx, nLab.name, 0, 0, tracking, 'fill');
+              } else {
+                // Faint etched light highlight offset +0.7px down
+                ctx.fillStyle = 'rgba(255, 248, 230, 0.38)';
+                drawTrackedText(ctx, nLab.name, 0, 0.7, tracking, 'fill');
+                // Engraved dark sepia ink blended into paper grain
+                ctx.globalCompositeOperation = 'multiply';
+                ctx.fillStyle = 'rgba(24, 19, 14, 0.80)';
+                drawTrackedText(ctx, nLab.name, 0, 0, tracking, 'fill');
               }
               ctx.restore();
             }
+            ctx.restore();
           }
 
-          // 4. CAPITAL STARS & MAJOR CITY NAMES (zoom >= 1.45)
-          if (cam.zoom >= 1.45) {
-            const capAlpha = Math.min(1, (cam.zoom - 1.45) / 0.35);
-            const capPad = 120;
+          // 4. CAPITAL MARKERS (engraved 5-pointed brass star in concentric ring; tiny stars >= 0.75, labels >= 1.25)
+          if (cam.zoom >= 0.75) {
+            const showLabel = cam.zoom >= 1.25;
+            const capLabelAlpha = showLabel ? Math.min(1, (cam.zoom - 1.25) / 0.35) : 0;
+            const starAlpha = showLabel ? 1 : 0.45 + 0.55 * ((cam.zoom - 0.75) / 0.5);
+            const capPad = 130;
+            const starOuter = showLabel ? 5.6 : 3.8;
+            const starInner = starOuter * 0.42;
+            const ringR = showLabel ? 7.8 : 5.2;
+
             ctx.save();
-            ctx.font = `600 11px 'Inter', sans-serif`;
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
             for (let i = 0; i < caps.length; i++) {
@@ -1694,41 +2142,48 @@ const MapCanvasInner: React.FC<MapCanvasProps> = ({
                 continue;
               }
 
-              // Star marker circle
+              // Subtle ground shadow
               ctx.beginPath();
-              ctx.arc(cap.cx, cap.cy, 5, 0, Math.PI * 2);
-              ctx.fillStyle = `rgba(245, 158, 11, ${capAlpha})`;
+              ctx.arc(cap.cx + 0.8, cap.cy + 1.1, ringR, 0, Math.PI * 2);
+              ctx.fillStyle = `rgba(14, 10, 6, ${0.38 * starAlpha})`;
               ctx.fill();
-              ctx.strokeStyle = `rgba(255, 255, 255, ${capAlpha})`;
-              ctx.lineWidth = 1.5;
+
+              // Concentric fine dark/brass ring
+              ctx.beginPath();
+              ctx.arc(cap.cx, cap.cy, ringR, 0, Math.PI * 2);
+              ctx.fillStyle = `rgba(28, 22, 16, ${0.58 * starAlpha})`;
+              ctx.fill();
+              ctx.strokeStyle = `rgba(218, 184, 106, ${0.85 * starAlpha})`;
+              ctx.lineWidth = showLabel ? 1.1 : 0.8;
               ctx.stroke();
 
-              // Inner white core
-              ctx.beginPath();
-              ctx.arc(cap.cx, cap.cy, 1.8, 0, Math.PI * 2);
-              ctx.fillStyle = `rgba(255, 255, 255, ${capAlpha})`;
+              // 5-pointed engraved brass star
+              traceFivePointStar(ctx, cap.cx, cap.cy, starOuter, starInner);
+              ctx.fillStyle = `rgba(228, 192, 108, ${starAlpha})`;
               ctx.fill();
+              ctx.strokeStyle = `rgba(48, 34, 16, ${0.75 * starAlpha})`;
+              ctx.lineWidth = 0.7;
+              ctx.stroke();
 
-              // Pill badge with centered middle baseline
-              const textWidth = ctx.measureText(cap.capName).width;
-              const pad = 4;
-              const pillH = 16;
-              const pillY = cap.cy - 8 - pillH;
-              ctx.fillStyle = `rgba(10, 15, 26, ${0.78 * capAlpha})`;
-              ctx.beginPath();
-              ctx.roundRect(cap.cx - textWidth / 2 - pad, pillY, textWidth + pad * 2, pillH, 3);
-              ctx.fill();
-
-              ctx.fillStyle = `rgba(254, 243, 199, ${capAlpha})`;
-              ctx.fillText(cap.capName, cap.cx, pillY + pillH * 0.5);
+              // Engraved parchment city label on soft dark halo (NO pill box!)
+              if (showLabel && capLabelAlpha > 0.02) {
+                ctx.font = `600 12px 'EB Garamond', Georgia, serif`;
+                const ly = cap.cy - ringR - 8;
+                ctx.lineJoin = 'round';
+                ctx.strokeStyle = `rgba(18, 14, 10, ${0.78 * capLabelAlpha})`;
+                ctx.lineWidth = 3.0;
+                ctx.strokeText(cap.capName, cap.cx, ly);
+                ctx.fillStyle = `rgba(244, 232, 200, ${capLabelAlpha})`;
+                ctx.fillText(cap.capName, cap.cx, ly);
+              }
             }
             ctx.restore();
           }
 
-          // 5. STRATEGIC CHOKEPOINTS & STRAITS BADGES
+          // 5. STRATEGIC CHOKEPOINTS & STRAITS (custom brass medallion / crimson wax-seal when blockaded)
           const isDetailedStrait = cam.zoom >= 0.75;
-          const badgeRadius = isDetailedStrait ? 12 : 7;
-          const straitPad = 90;
+          const badgeRadius = isDetailedStrait ? 12.5 : 7.5;
+          const straitPad = 96;
           ctx.save();
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
@@ -1743,47 +2198,135 @@ const MapCanvasInner: React.FC<MapCanvasProps> = ({
               continue;
             }
 
+            // Medallion drop shadow
+            ctx.beginPath();
+            ctx.arc(sx + 1, sy + 1.6, badgeRadius + 0.5, 0, Math.PI * 2);
+            ctx.fillStyle = 'rgba(10, 12, 16, 0.48)';
+            ctx.fill();
+
+            // Radial metallic brass gradient (or crimson wax-seal if blockaded)
+            const medGrad = ctx.createRadialGradient(
+              sx - badgeRadius * 0.3,
+              sy - badgeRadius * 0.3,
+              badgeRadius * 0.1,
+              sx,
+              sy,
+              badgeRadius
+            );
+            if (strait.isBlockaded) {
+              medGrad.addColorStop(0, '#a8342d');
+              medGrad.addColorStop(0.65, '#7a1f1a');
+              medGrad.addColorStop(1, '#47100d');
+            } else {
+              medGrad.addColorStop(0, '#e8cf88');
+              medGrad.addColorStop(0.55, '#b89242');
+              medGrad.addColorStop(1, '#6e521e');
+            }
+
             ctx.beginPath();
             ctx.arc(sx, sy, badgeRadius, 0, Math.PI * 2);
-            ctx.fillStyle = strait.isBlockaded ? '#dc2626' : '#d97706';
+            ctx.fillStyle = medGrad;
             ctx.fill();
-            ctx.strokeStyle = '#ffffff';
-            ctx.lineWidth = isDetailedStrait ? 2 : 1;
+
+            // Double rim
+            ctx.strokeStyle = strait.isBlockaded ? '#d9a48f' : '#2a2014';
+            ctx.lineWidth = isDetailedStrait ? 1.8 : 1.1;
             ctx.stroke();
 
             if (isDetailedStrait) {
-              ctx.font = 'bold 11px sans-serif';
-              ctx.fillStyle = '#ffffff';
-              ctx.fillText(strait.type === 'strait' ? '⚓' : '🌊', sx, sy);
-
-              // Name pill strictly below circle icon with vertically centered text
-              ctx.font = 'bold 11px "Inter", sans-serif';
-              const sName = strait.name;
-              const sWidth = ctx.measureText(sName).width;
-              const pillH = 16;
-              const pillY = sy + badgeRadius + 3;
-              ctx.fillStyle = 'rgba(10, 15, 26, 0.85)';
               ctx.beginPath();
-              ctx.roundRect(sx - sWidth / 2 - 4, pillY, sWidth + 8, pillH, 3);
-              ctx.fill();
-              ctx.strokeStyle = 'rgba(212, 175, 55, 0.45)';
+              ctx.arc(sx, sy, badgeRadius - 2.4, 0, Math.PI * 2);
+              ctx.strokeStyle = strait.isBlockaded
+                ? 'rgba(250, 212, 198, 0.45)'
+                : 'rgba(255, 244, 204, 0.55)';
               ctx.lineWidth = 0.8;
               ctx.stroke();
 
-              ctx.fillStyle = '#fef08a';
-              ctx.fillText(sName, sx, pillY + pillH * 0.5);
+              // Vector anchor or wave icon
+              ctx.strokeStyle = strait.isBlockaded ? '#fde2d8' : '#241a0d';
+              ctx.lineWidth = 1.45;
+              ctx.lineCap = 'round';
+              ctx.lineJoin = 'round';
+              if (strait.type === 'strait') {
+                drawAnchorIcon(ctx, sx, sy, badgeRadius * 0.62);
+              } else {
+                drawWaveIcon(ctx, sx, sy, badgeRadius * 0.62);
+              }
+
+              // Small-caps EB Garamond label on soft halo (NO pill box)
+              ctx.font = 'small-caps 600 12px "EB Garamond", Georgia, serif';
+              const ly = sy + badgeRadius + 10;
+              ctx.strokeStyle = 'rgba(14, 18, 22, 0.82)';
+              ctx.lineWidth = 3.0;
+              ctx.strokeText(strait.name, sx, ly);
+              ctx.fillStyle = strait.isBlockaded ? '#f6d2c6' : '#f0e2be';
+              ctx.fillText(strait.name, sx, ly);
             }
           }
           ctx.restore();
 
-          // 6. ARMIES (with stacking offsets & pulsing gold selection ring)
-          const pulse = hasAnimatedSelection ? 0.5 + 0.5 * Math.sin(timestamp * 0.007) : 0;
-          const armyPad = 48;
+          // 6. ARMIES (beveled brass-framed military chit tinted with actual nation pigment + vector movement line)
+          const pulse = hasAnimatedSelection ? 0.5 + 0.5 * Math.sin(timestamp * 0.0065) : 0;
+          const armyPad = 56;
+
+          // Pass 6a: movement order vectors behind chits
           ctx.save();
-          ctx.font = 'bold 10px "Inter", sans-serif';
-          ctx.textBaseline = 'middle';
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
           for (let i = 0; i < aEntries.length; i++) {
-            const { army, x, y, totalTroops, isPlayer } = aEntries[i];
+            const { army, x, y, targetX, targetY } = aEntries[i];
+            if (!army.isMoving || targetX === null || targetY === null) continue;
+            const dx = targetX - x;
+            const dy = targetY - y;
+            const dist = Math.hypot(dx, dy);
+            if (dist < 18) continue;
+
+            const ux = dx / dist;
+            const uy = dy / dist;
+            const endX = targetX - ux * 12;
+            const endY = targetY - uy * 12;
+
+            scaledMoveDash[0] = ARMY_MOVE_DASH[0] / cam.zoom;
+            scaledMoveDash[1] = ARMY_MOVE_DASH[1] / cam.zoom;
+            ctx.setLineDash(scaledMoveDash);
+            ctx.strokeStyle = 'rgba(228, 198, 120, 0.78)';
+            ctx.lineWidth = Math.max(1.2, 1.8 / cam.zoom);
+            ctx.beginPath();
+            ctx.moveTo(x, y);
+            ctx.lineTo(endX, endY);
+            ctx.stroke();
+
+            // Clean vector arrowhead
+            ctx.setLineDash([]);
+            const headLen = Math.max(6, 9 / cam.zoom);
+            ctx.fillStyle = '#e4c678';
+            ctx.beginPath();
+            ctx.moveTo(targetX - ux * 6, targetY - uy * 6);
+            ctx.lineTo(
+              targetX - ux * (6 + headLen) - uy * headLen * 0.48,
+              targetY - uy * (6 + headLen) + ux * headLen * 0.48
+            );
+            ctx.lineTo(
+              targetX - ux * (6 + headLen) + uy * headLen * 0.48,
+              targetY - uy * (6 + headLen) - ux * headLen * 0.48
+            );
+            ctx.closePath();
+            ctx.fill();
+          }
+          ctx.restore();
+
+          // Pass 6b: military chits
+          ctx.save();
+          ctx.font = '600 10px "Inter", sans-serif';
+          ctx.textBaseline = 'middle';
+          ctx.textAlign = 'center';
+          const chitW = 34;
+          const chitH = 21;
+          const halfW = chitW * 0.5;
+          const halfH = chitH * 0.5;
+
+          for (let i = 0; i < aEntries.length; i++) {
+            const { army, x, y, totalTroops, isPlayer, rgb } = aEntries[i];
             if (
               x + armyPad < viewLeft ||
               x - armyPad > viewRight ||
@@ -1795,36 +2338,98 @@ const MapCanvasInner: React.FC<MapCanvasProps> = ({
 
             const isSelected = army.id === selArmyId;
             if (isSelected) {
-              const expand = 3 + pulse * 4;
+              const expand = 3.5 + pulse * 3.5;
               ctx.save();
-              ctx.strokeStyle = `rgba(251, 191, 36, ${0.55 + pulse * 0.45})`;
-              ctx.lineWidth = 2.4;
+              ctx.strokeStyle = `rgba(218, 180, 92, ${0.45 + pulse * 0.45})`;
+              ctx.lineWidth = 2.0;
               ctx.beginPath();
-              ctx.roundRect(x - 16 - expand, y - 10 - expand, 32 + expand * 2, 20 + expand * 2, 5);
+              ctx.roundRect(
+                x - halfW - expand,
+                y - halfH - expand,
+                chitW + expand * 2,
+                chitH + expand * 2,
+                3
+              );
               ctx.stroke();
               ctx.restore();
             }
 
+            // Grounded offset drop shadow
+            ctx.fillStyle = 'rgba(12, 9, 6, 0.46)';
             ctx.beginPath();
-            ctx.rect(x - 16, y - 10, 32, 20);
-            ctx.fillStyle = isPlayer ? '#1d4ed8' : '#374151';
+            ctx.roundRect(x - halfW + 1.6, y - halfH + 2.2, chitW, chitH, 2);
             ctx.fill();
-            ctx.strokeStyle = isSelected ? '#fbbf24' : isPlayer ? '#60a5fa' : '#9ca3af';
-            ctx.lineWidth = isSelected ? 2 : 1.5;
+
+            // Nation-pigment tinted military chit body
+            const [mr, mg, mb] = toMattePigment(rgb);
+            const bodyR = Math.max(24, Math.round(mr * 0.72));
+            const bodyG = Math.max(22, Math.round(mg * 0.72));
+            const bodyB = Math.max(20, Math.round(mb * 0.72));
+            const chitGrad = ctx.createLinearGradient(x, y - halfH, x, y + halfH);
+            chitGrad.addColorStop(0, `rgb(${Math.min(255, bodyR + 28)}, ${Math.min(255, bodyG + 26)}, ${Math.min(255, bodyB + 22)})`);
+            chitGrad.addColorStop(1, `rgb(${Math.max(0, bodyR - 18)}, ${Math.max(0, bodyG - 18)}, ${Math.max(0, bodyB - 18)})`);
+
+            ctx.fillStyle = chitGrad;
+            ctx.beginPath();
+            ctx.roundRect(x - halfW, y - halfH, chitW, chitH, 2);
+            ctx.fill();
+
+            // Player-exclusive subtle gold crown/ribbon top stripe
+            if (isPlayer) {
+              ctx.fillStyle = 'rgba(222, 184, 88, 0.92)';
+              ctx.fillRect(x - halfW + 1, y - halfH + 1, chitW - 2, 3);
+            }
+
+            // Beveled brass frame
+            ctx.strokeStyle = isSelected ? '#e8c468' : isPlayer ? '#c8a14c' : '#8a7a5c';
+            ctx.lineWidth = isSelected ? 1.8 : 1.3;
+            ctx.beginPath();
+            ctx.roundRect(x - halfW, y - halfH, chitW, chitH, 2);
             ctx.stroke();
 
-            ctx.fillStyle = '#ffffff';
-            ctx.textAlign = 'center';
-            ctx.fillText(`${Math.round(totalTroops / 1000)}k`, x, y);
+            // Inner dark bevel line
+            ctx.strokeStyle = 'rgba(20, 14, 8, 0.55)';
+            ctx.lineWidth = 0.7;
+            ctx.strokeRect(x - halfW + 1.5, y - halfH + 1.5, chitW - 3, chitH - 3);
 
-            if (army.isMoving) {
-              ctx.textAlign = 'left';
-              ctx.fillStyle = '#fde047';
-              ctx.fillText('➔', x + 20, y);
-            }
+            // Crisp tabular count with subtle dark shadow
+            const countLabel = `${Math.round(totalTroops / 1000)}k`;
+            const ty = isPlayer ? y + 1.5 : y + 0.5;
+            ctx.fillStyle = 'rgba(12, 8, 4, 0.75)';
+            ctx.fillText(countLabel, x, ty + 0.8);
+            ctx.fillStyle = '#f5eedc';
+            ctx.fillText(countLabel, x, ty);
           }
           ctx.restore();
 
+          // Exit world transform for screen-space paper grain & radial vignette
+          ctx.restore();
+
+          // 7. SUBTLE SCREEN-SPACE PAPER GRAIN PASS (printed linen parchment at every zoom)
+          if (screenPaperPattern) {
+            ctx.save();
+            ctx.globalCompositeOperation = 'multiply';
+            ctx.globalAlpha = 0.07;
+            ctx.fillStyle = screenPaperPattern;
+            ctx.fillRect(0, 0, width, height);
+            ctx.restore();
+          }
+
+          // 8. SCREEN-SPACE RADIAL VIGNETTE (physical museum atlas table framing)
+          ctx.save();
+          const vigGrad = ctx.createRadialGradient(
+            width * 0.5,
+            height * 0.5,
+            Math.min(width, height) * 0.34,
+            width * 0.5,
+            height * 0.5,
+            Math.hypot(width, height) * 0.56
+          );
+          vigGrad.addColorStop(0, 'rgba(14, 11, 8, 0)');
+          vigGrad.addColorStop(0.75, 'rgba(14, 11, 8, 0.14)');
+          vigGrad.addColorStop(1, 'rgba(14, 11, 8, 0.40)');
+          ctx.fillStyle = vigGrad;
+          ctx.fillRect(0, 0, width, height);
           ctx.restore();
         }
       }
@@ -1882,46 +2487,55 @@ const MapCanvasInner: React.FC<MapCanvasProps> = ({
         </button>
       </div>
 
-      {/* Floating Hover Tooltip (DOM-driven via refs — zero React re-renders on mousemove) */}
+      {/* Floating Hover Tooltip (matte antique atlas card, zero React re-renders on mousemove) */}
       <div
         ref={tooltipRef}
-        className="pointer-events-none fixed left-0 top-0 z-50 imperial-panel p-2.5 rounded shadow-2xl text-xs max-w-xs will-change-transform"
+        className="pointer-events-none fixed left-0 top-0 z-50 p-2.5 rounded-[2px] shadow-2xl text-xs max-w-xs will-change-transform"
         style={{
           display: 'none',
-          borderColor: 'rgba(212, 175, 55, 0.6)'
+          backgroundColor: '#191512',
+          border: '1px solid #6e5932',
+          boxShadow: '0 8px 24px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(232, 207, 136, 0.14)'
         }}
       >
-        <div className="flex items-center gap-2 mb-1.5 border-b border-amber-500/30 pb-1">
+        <div className="flex items-center gap-2 mb-1.5 pb-1" style={{ borderBottom: '1px solid rgba(110, 89, 50, 0.45)' }}>
           <img
             ref={tooltipFlagRef}
             alt="Flagge"
-            className="w-5 h-3.5 object-cover rounded shadow"
-            style={{ display: 'none' }}
+            className="w-5 h-3.5 object-cover rounded-[1px]"
+            style={{ display: 'none', border: '1px solid rgba(110, 89, 50, 0.55)' }}
             onError={e => {
               (e.target as HTMLElement).style.display = 'none';
             }}
           />
-          <span ref={tooltipNameRef} className="font-bold text-amber-300 font-royal text-sm" />
+          <span
+            ref={tooltipNameRef}
+            className="font-semibold text-[13px] tracking-wide"
+            style={{ color: '#e6cf98', fontFamily: "'Cinzel', Georgia, serif" }}
+          />
         </div>
 
-        <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-slate-300 font-sans-ui text-[11px]">
-          <div className="text-slate-400">Herrscherhaus:</div>
-          <div ref={tooltipOwnerRef} className="font-semibold text-slate-100" />
+        <div
+          className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]"
+          style={{ fontFamily: "'Inter', sans-serif", fontVariantNumeric: 'tabular-nums' }}
+        >
+          <div style={{ color: '#9c8f78' }}>Herrscherhaus:</div>
+          <div ref={tooltipOwnerRef} className="font-semibold" style={{ color: '#ece3cf' }} />
 
-          <div className="text-slate-400">Region:</div>
-          <div ref={tooltipRegionRef} className="text-amber-200" />
+          <div style={{ color: '#9c8f78' }}>Region:</div>
+          <div ref={tooltipRegionRef} style={{ color: '#d9c38e' }} />
 
-          <div className="text-slate-400">Bevölkerung:</div>
-          <div ref={tooltipPopRef} className="text-slate-100 font-mono" />
+          <div style={{ color: '#9c8f78' }}>Bevölkerung:</div>
+          <div ref={tooltipPopRef} className="tabular-nums" style={{ color: '#ece3cf' }} />
 
-          <div className="text-slate-400">Gelände:</div>
-          <div ref={tooltipTerrainRef} className="capitalize text-emerald-300" />
+          <div style={{ color: '#9c8f78' }}>Gelände:</div>
+          <div ref={tooltipTerrainRef} className="capitalize" style={{ color: '#9cb591' }} />
 
-          <div className="text-slate-400">Handelsgut:</div>
-          <div ref={tooltipResourceRef} className="capitalize text-amber-300" />
+          <div style={{ color: '#9c8f78' }}>Handelsgut:</div>
+          <div ref={tooltipResourceRef} className="capitalize" style={{ color: '#d4b468' }} />
 
-          <div className="text-slate-400">Verteidigung:</div>
-          <div ref={tooltipDefenseRef} className="text-rose-300 font-mono" />
+          <div style={{ color: '#9c8f78' }}>Verteidigung:</div>
+          <div ref={tooltipDefenseRef} className="tabular-nums" style={{ color: '#c9897c' }} />
         </div>
       </div>
     </div>

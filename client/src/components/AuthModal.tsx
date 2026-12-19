@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { Nation, User } from '../types';
 import { audioEngine } from '../audio/AudioEngine';
-import { Crown, Lock, X, Check, ShieldAlert, Scroll, Search } from 'lucide-react';
+import { Crown, Shield, Lock, X, Check, ShieldAlert, Scroll, Search } from 'lucide-react';
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -168,20 +168,21 @@ export const AuthModal = React.memo<AuthModalProps>(({
         if (e.target === e.currentTarget) handleClose();
       }}
       onWheel={(e) => e.stopPropagation()}
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80 backdrop-blur-md animate-in fade-in duration-150 p-4 overscroll-contain"
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-[#0a0806]/80 p-4 overscroll-contain"
     >
-      <div className="w-full max-w-lg max-h-[90vh] imperial-panel rounded-xl shadow-2xl border border-amber-500/50 overflow-hidden flex flex-col text-slate-100">
-        {/* Heraldic Header */}
-        <div className="imperial-header p-4 flex items-center justify-between border-b border-amber-500/30 shrink-0">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-full bg-amber-500/20 border border-amber-400/50 flex items-center justify-center text-amber-300 shadow-inner">
-              <Crown size={20} />
-            </div>
-            <div>
-              <h2 id="auth-modal-title" className="font-royal font-bold text-base md:text-lg text-amber-300 leading-tight">
+      <div className="w-full max-w-[480px] max-h-[88vh] px-panel rounded-[2px] bg-[#191512] border border-[#6e5932] shadow-2xl overflow-hidden flex flex-col text-[#e8dec6] font-sans-ui">
+        {/* Header */}
+        <div className="px-header px-4 py-2.5 flex items-center justify-between bg-[#14110f] border-b border-[#6e5932] shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Crown size={16} className="text-[#c4a052] shrink-0" aria-hidden="true" />
+            <div className="min-w-0">
+              <h2
+                id="auth-modal-title"
+                className="font-royal font-semibold text-[14px] text-[#e8dec6] leading-tight truncate"
+              >
                 {currentUser ? 'Herrscherurkunde & Profil' : 'Kaiserliches Reichsregister'}
               </h2>
-              <span className="text-[11px] text-slate-300 font-parchment italic mt-0.5 block">
+              <span className="text-[11px] font-sans-ui text-[#8a7d66] leading-tight block mt-0.5 truncate">
                 {currentUser ? `Angemeldet als ${currentUser.username}` : 'Legitimation der europäischen Herrscher'}
               </span>
             </div>
@@ -189,49 +190,55 @@ export const AuthModal = React.memo<AuthModalProps>(({
           <button
             type="button"
             onClick={handleClose}
-            className="p-1.5 rounded text-slate-400 hover:text-amber-300 hover:bg-slate-800 transition"
+            className="px-btn p-1 rounded-[2px] text-[#8a7d66] hover:text-[#e8dec6] border border-transparent hover:border-[#6e5932] transition-colors shrink-0"
             title="Schließen"
             aria-label="Dialog schließen"
           >
-            <X size={18} />
+            <X size={15} aria-hidden="true" />
           </button>
         </div>
 
         {/* Logged in state */}
         {currentUser ? (
-          <div className="p-6 space-y-4 overflow-y-auto overscroll-contain">
-            <div className="p-4 rounded imperial-card border-amber-500/40 text-center space-y-2">
-              <div className="text-3xl">
-                {currentUser.role === 'admin' ? '👑' : '🛡️'}
+          <div className="p-4 space-y-4 overflow-y-auto overscroll-contain bg-[#191512]">
+            <div className="p-4 rounded-[2px] bg-[#14110f] border border-[#6e5932]/70 text-center space-y-2">
+              <div className="w-9 h-9 mx-auto rounded-[2px] bg-[#0f0c0a] border border-[#6e5932] flex items-center justify-center">
+                {currentUser.role === 'admin' ? (
+                  <Crown size={18} className="text-[#c4a052]" aria-hidden="true" />
+                ) : (
+                  <Shield size={18} className="text-[#c2b49a]" aria-hidden="true" />
+                )}
               </div>
-              <h3 className="font-royal font-bold text-lg text-amber-300">
+              <h3 className="font-royal font-semibold text-[14px] text-[#e8dec6]">
                 {currentUser.username}
               </h3>
-              <p className="text-xs text-slate-300 font-sans-ui">
-                Rolle: <strong className="text-amber-400 uppercase font-mono">{currentUser.role}</strong>
+              <p className="text-xs text-[#c2b49a] font-sans-ui tabular-nums">
+                Rolle: <strong className="text-[#c4a052] uppercase font-medium">{currentUser.role}</strong>
                 {currentUser.nationTag && (
-                  <span> · Zugewiesene Nation: <strong className="text-slate-100">{nations[currentUser.nationTag]?.name || currentUser.nationTag}</strong></span>
+                  <span>
+                    {' · '}Nation: <strong className="text-[#e8dec6]">{nations[currentUser.nationTag]?.name || currentUser.nationTag}</strong>
+                  </span>
                 )}
               </p>
               {currentUser.role === 'admin' && (
-                <div className="p-2 rounded bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs font-parchment italic mt-2">
-                  Als Administrator besitzt du volle Spielleiter-Rechte und kannst jede Nation frei wählen oder steuern.
+                <div className="p-2 rounded-[2px] bg-[#0f0c0a] border border-[#6e5932]/50 text-[#c2b49a] text-[11px] font-sans-ui mt-2">
+                  Administrator-Rechte aktiv: Jede Nation kann frei gewählt und gesteuert werden.
                 </div>
               )}
             </div>
 
-            <div className="flex justify-end gap-3 pt-2">
+            <div className="flex justify-end gap-2 pt-1">
               <button
                 type="button"
                 onClick={handleLogoutClick}
-                className="px-4 py-2 rounded imperial-btn text-rose-300 border-rose-500/40 hover:text-rose-100 font-royal text-xs font-bold"
+                className="px-btn px-3 py-1.5 rounded-[2px] bg-[#2a1412] border border-[#c4544a]/70 text-[#e8c2be] hover:border-[#c4544a] font-sans-ui text-xs font-medium transition-colors"
               >
                 Abmelden
               </button>
               <button
                 type="button"
                 onClick={handleClose}
-                className="px-5 py-2 rounded imperial-btn-gold text-slate-950 font-royal text-xs font-bold"
+                className="px-btn-primary px-4 py-1.5 rounded-[2px] bg-[#6e5932] hover:bg-[#c4a052] text-[#0f0c0a] font-sans-ui text-xs font-semibold transition-colors"
               >
                 Zum Reich
               </button>
@@ -241,46 +248,52 @@ export const AuthModal = React.memo<AuthModalProps>(({
           /* Login / Register Tabs */
           <div className="flex flex-col flex-1 overflow-hidden">
             {/* Tab Navigation */}
-            <div className="flex border-b border-amber-500/30 bg-slate-950 text-xs font-royal shrink-0">
+            <div className="px-tabs flex border-b border-[#6e5932] bg-[#0f0c0a] text-xs font-sans-ui shrink-0">
               <button
                 type="button"
                 onClick={() => { setTab('login'); setError(null); }}
-                className={`flex-1 py-2.5 font-bold flex items-center justify-center gap-2 transition ${
+                className={`flex-1 py-2 font-medium flex items-center justify-center gap-1.5 transition-colors border-b-2 ${
                   tab === 'login'
-                    ? 'text-amber-300 border-b-2 border-amber-400 bg-amber-500/10'
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900/50'
+                    ? 'text-[#c4a052] border-[#c4a052] bg-[#191512]'
+                    : 'text-[#8a7d66] border-transparent hover:text-[#e8dec6] hover:bg-[#14110f]'
                 }`}
               >
-                <Lock size={13} />
+                <Lock size={12} aria-hidden="true" />
                 <span>Anmelden</span>
               </button>
               <button
                 type="button"
                 onClick={() => { setTab('register'); setError(null); }}
-                className={`flex-1 py-2.5 font-bold flex items-center justify-center gap-2 transition ${
+                className={`flex-1 py-2 font-medium flex items-center justify-center gap-1.5 transition-colors border-b-2 ${
                   tab === 'register'
-                    ? 'text-amber-300 border-b-2 border-amber-400 bg-amber-500/10'
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900/50'
+                    ? 'text-[#c4a052] border-[#c4a052] bg-[#191512]'
+                    : 'text-[#8a7d66] border-transparent hover:text-[#e8dec6] hover:bg-[#14110f]'
                 }`}
               >
-                <Scroll size={13} />
-                <span>Neues Herrscherhaus eintragen</span>
+                <Scroll size={12} aria-hidden="true" />
+                <span>Neues Herrscherhaus</span>
               </button>
             </div>
 
             {/* Form Area */}
-            <div className="p-5 flex-1 overflow-y-auto overscroll-contain space-y-4">
+            <div className="p-4 flex-1 overflow-y-auto overscroll-contain space-y-3.5 bg-[#191512]">
               {error && (
-                <div className="p-3 rounded bg-rose-950/80 border border-rose-500/50 text-rose-200 text-xs flex items-center gap-2" role="alert">
-                  <ShieldAlert size={16} className="shrink-0 text-rose-400" />
+                <div
+                  className="px-3 py-2 rounded-[2px] bg-[#2a1412] border border-[#c4544a]/70 text-[#e8c2be] text-xs font-sans-ui flex items-center gap-2"
+                  role="alert"
+                >
+                  <ShieldAlert size={14} className="shrink-0 text-[#c4544a]" aria-hidden="true" />
                   <span>{error}</span>
                 </div>
               )}
 
               {tab === 'login' ? (
-                <form onSubmit={handleLogin} className="space-y-4">
-                  <div className="space-y-1.5">
-                    <label htmlFor="auth-login-username" className="text-[11px] font-royal font-bold text-amber-300 uppercase tracking-wider block">
+                <form onSubmit={handleLogin} className="space-y-3">
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="auth-login-username"
+                      className="text-[11px] font-sans-ui font-medium text-[#c2b49a] block"
+                    >
                       Herrscher- / Benutzername
                     </label>
                     <input
@@ -289,15 +302,18 @@ export const AuthModal = React.memo<AuthModalProps>(({
                       autoComplete="username"
                       value={username}
                       onChange={(e) => setUsername(e.target.value)}
-                      placeholder="Dein Benutzername..."
-                      className="w-full px-3 py-2 rounded bg-slate-950 border border-slate-700 focus:border-amber-400 outline-none text-slate-100 font-sans-ui text-sm shadow-inner transition"
+                      placeholder="Dein Benutzername"
+                      className="px-input w-full px-2.5 py-1.5 rounded-[2px] bg-[#0f0c0a] border border-[#6e5932]/70 focus:border-[#c4a052] outline-none text-[#e8dec6] placeholder:text-[#8a7d66] font-sans-ui text-xs"
                       required
                     />
                   </div>
 
-                  <div className="space-y-1.5">
-                    <label htmlFor="auth-login-password" className="text-[11px] font-royal font-bold text-amber-300 uppercase tracking-wider block">
-                      Geheimes Siegel-Passwort
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="auth-login-password"
+                      className="text-[11px] font-sans-ui font-medium text-[#c2b49a] block"
+                    >
+                      Passwort
                     </label>
                     <input
                       id="auth-login-password"
@@ -306,7 +322,7 @@ export const AuthModal = React.memo<AuthModalProps>(({
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder="••••••••"
-                      className="w-full px-3 py-2 rounded bg-slate-950 border border-slate-700 focus:border-amber-400 outline-none text-slate-100 font-sans-ui text-sm shadow-inner transition"
+                      className="px-input w-full px-2.5 py-1.5 rounded-[2px] bg-[#0f0c0a] border border-[#6e5932]/70 focus:border-[#c4a052] outline-none text-[#e8dec6] placeholder:text-[#8a7d66] font-sans-ui text-xs"
                       required
                     />
                   </div>
@@ -314,17 +330,20 @@ export const AuthModal = React.memo<AuthModalProps>(({
                   <button
                     type="submit"
                     disabled={loading}
-                    className="w-full py-2.5 rounded imperial-btn-gold text-slate-950 font-royal font-bold text-sm shadow-lg transition active:scale-98 disabled:opacity-50"
+                    className="px-btn-primary w-full py-2 rounded-[2px] bg-[#6e5932] hover:bg-[#c4a052] text-[#0f0c0a] font-sans-ui font-semibold text-xs transition-colors disabled:opacity-50"
                   >
                     {loading ? 'Siegel wird geprüft...' : 'Im Reichsregister anmelden'}
                   </button>
                 </form>
               ) : (
                 /* Registration with 1-Nation selection */
-                <form onSubmit={handleRegister} className="space-y-4">
-                  <div className="space-y-1.5">
-                    <label htmlFor="auth-register-username" className="text-[11px] font-royal font-bold text-amber-300 uppercase tracking-wider block">
-                      Wähle deinen Herrschernamen
+                <form onSubmit={handleRegister} className="space-y-3">
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="auth-register-username"
+                      className="text-[11px] font-sans-ui font-medium text-[#c2b49a] block"
+                    >
+                      Herrschername
                     </label>
                     <input
                       id="auth-register-username"
@@ -332,14 +351,17 @@ export const AuthModal = React.memo<AuthModalProps>(({
                       autoComplete="username"
                       value={username}
                       onChange={(e) => setUsername(e.target.value)}
-                      placeholder="z.B. König_Christian, Sultan, Kaiser..."
-                      className="w-full px-3 py-2 rounded bg-slate-950 border border-slate-700 focus:border-amber-400 outline-none text-slate-100 font-sans-ui text-sm shadow-inner transition"
+                      placeholder="z.B. König_Christian, Sultan, Kaiser"
+                      className="px-input w-full px-2.5 py-1.5 rounded-[2px] bg-[#0f0c0a] border border-[#6e5932]/70 focus:border-[#c4a052] outline-none text-[#e8dec6] placeholder:text-[#8a7d66] font-sans-ui text-xs"
                       required
                     />
                   </div>
 
-                  <div className="space-y-1.5">
-                    <label htmlFor="auth-register-password" className="text-[11px] font-royal font-bold text-amber-300 uppercase tracking-wider block">
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="auth-register-password"
+                      className="text-[11px] font-sans-ui font-medium text-[#c2b49a] block"
+                    >
                       Passwort festlegen
                     </label>
                     <input
@@ -348,37 +370,37 @@ export const AuthModal = React.memo<AuthModalProps>(({
                       autoComplete="new-password"
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Mindestens 4 Zeichen..."
-                      className="w-full px-3 py-2 rounded bg-slate-950 border border-slate-700 focus:border-amber-400 outline-none text-slate-100 font-sans-ui text-sm shadow-inner transition"
+                      placeholder="Mindestens 4 Zeichen"
+                      className="px-input w-full px-2.5 py-1.5 rounded-[2px] bg-[#0f0c0a] border border-[#6e5932]/70 focus:border-[#c4a052] outline-none text-[#e8dec6] placeholder:text-[#8a7d66] font-sans-ui text-xs"
                       required
                     />
                   </div>
 
                   {/* Nation selection (1 Nation per User) */}
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between">
-                      <label className="text-[11px] font-royal font-bold text-amber-300 uppercase tracking-wider">
-                        Wähle deine Nation (1 Nation pro Spieler!)
-                      </label>
-                      <span className="text-[10px] text-slate-400 font-sans-ui">
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-sans-ui font-medium text-[#c2b49a]">
+                        Wähle deine Nation (1 Nation pro Spieler)
+                      </span>
+                      <span className="text-[10px] text-[#8a7d66] font-sans-ui truncate">
                         {selectedNation ? `Gewählt: ${nations[selectedNation]?.name}` : 'Keine gewählt'}
                       </span>
                     </div>
 
                     <div className="relative">
-                      <Search size={14} className="absolute left-2.5 top-2.5 text-slate-400" />
+                      <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[#8a7d66] pointer-events-none" aria-hidden="true" />
                       <input
                         type="text"
                         value={searchTerm}
                         onChange={(e) => setSearchTerm(e.target.value)}
-                        placeholder="Nation suchen (z.B. Preußen, Schweden, Spanien...)"
-                        className="w-full pl-8 pr-3 py-1.5 rounded bg-slate-950 border border-slate-700 focus:border-amber-400 outline-none text-slate-100 font-sans-ui text-xs shadow-inner"
+                        placeholder="Nation suchen (z.B. Preußen, Schweden, Spanien)"
+                        className="px-input w-full pl-8 pr-3 py-1.5 rounded-[2px] bg-[#0f0c0a] border border-[#6e5932]/70 focus:border-[#c4a052] outline-none text-[#e8dec6] placeholder:text-[#8a7d66] font-sans-ui text-xs"
                       />
                     </div>
 
-                    <div className="max-h-48 overflow-y-auto overscroll-contain space-y-1 rounded bg-slate-950/80 p-1.5 border border-slate-800">
+                    <div className="max-h-48 overflow-y-auto overscroll-contain rounded-[2px] bg-[#14110f] border border-[#6e5932]/50 divide-y divide-[#6e5932]/25">
                       {filteredNations.length === 0 ? (
-                        <div className="py-6 text-center text-xs text-slate-500 font-parchment italic">
+                        <div className="py-6 text-center text-xs text-[#8a7d66] font-sans-ui">
                           Keine Nation für „{searchTerm}“ gefunden.
                         </div>
                       ) : (
@@ -398,12 +420,12 @@ export const AuthModal = React.memo<AuthModalProps>(({
                                   setSelectedNation(nat.tag);
                                 }
                               }}
-                              className={`w-full text-left p-2 rounded flex items-center justify-between text-xs transition ${
+                              className={`w-full text-left px-2.5 py-1.5 flex items-center justify-between gap-2 text-xs font-sans-ui transition-colors ${
                                 isClaimed
-                                  ? 'opacity-40 cursor-not-allowed bg-rose-950/20 border border-rose-900/30'
+                                  ? 'opacity-45 cursor-not-allowed bg-[#1b1211]'
                                   : isSelected
-                                  ? 'bg-amber-500/20 border border-amber-400 text-amber-200 cursor-pointer shadow-sm'
-                                  : 'hover:bg-slate-800/80 cursor-pointer border border-transparent'
+                                  ? 'bg-[#261f17] text-[#c4a052] border-l-2 border-l-[#c4a052] cursor-pointer'
+                                  : 'hover:bg-[#1e1914] cursor-pointer'
                               }`}
                             >
                               <div className="flex items-center gap-2 min-w-0">
@@ -413,26 +435,30 @@ export const AuthModal = React.memo<AuthModalProps>(({
                                     alt={`${nat.name} Flagge`}
                                     loading="lazy"
                                     decoding="async"
-                                    className="w-6 h-4 object-cover rounded shadow shrink-0"
+                                    className="w-6 h-4 object-cover rounded-[1px] border border-[#6e5932]/60 shrink-0 bg-[#0f0c0a]"
                                     onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = 'none'; }}
                                   />
                                 )}
-                                <div className="truncate">
-                                  <span className="font-royal font-bold text-slate-100">{nat.name}</span>
-                                  <span className="text-[10px] text-slate-400 font-sans-ui ml-2">{nat.provincesCount} Prov.</span>
+                                <div className="truncate flex items-baseline gap-2">
+                                  <span className={`font-medium ${isSelected ? 'text-[#c4a052]' : 'text-[#e8dec6]'}`}>
+                                    {nat.name}
+                                  </span>
+                                  <span className="text-[10px] text-[#8a7d66] tabular-nums">
+                                    {nat.provincesCount} Provinzen
+                                  </span>
                                 </div>
                               </div>
 
                               {isClaimed ? (
-                                <span className="text-[10px] font-mono text-rose-400 font-bold shrink-0">
+                                <span className="text-[10px] font-sans-ui text-[#c4544a] font-medium shrink-0">
                                   Belegt ({claimedBy})
                                 </span>
                               ) : isSelected ? (
-                                <span className="flex items-center gap-1 text-[10px] text-amber-400 font-bold font-royal shrink-0">
-                                  <Check size={12} /> Gewählt
+                                <span className="flex items-center gap-1 text-[10px] text-[#c4a052] font-semibold shrink-0">
+                                  <Check size={11} aria-hidden="true" /> Gewählt
                                 </span>
                               ) : (
-                                <span className="text-[10px] text-emerald-400 font-sans-ui shrink-0">
+                                <span className="text-[10px] text-[#6ea36a] font-sans-ui shrink-0">
                                   Frei
                                 </span>
                               )}
@@ -446,7 +472,7 @@ export const AuthModal = React.memo<AuthModalProps>(({
                   <button
                     type="submit"
                     disabled={loading || !selectedNation}
-                    className="w-full py-2.5 rounded imperial-btn-gold text-slate-950 font-royal font-bold text-sm shadow-lg transition active:scale-98 disabled:opacity-50"
+                    className="px-btn-primary w-full py-2 rounded-[2px] bg-[#6e5932] hover:bg-[#c4a052] text-[#0f0c0a] font-sans-ui font-semibold text-xs transition-colors disabled:opacity-50"
                   >
                     {loading ? 'Herrscherhaus wird eingetragen...' : 'Herrscherhaus gründen & Starten'}
                   </button>

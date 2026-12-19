@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { Strait, Nation } from '../types';
-import { X, Anchor, ShieldAlert, Coins, CheckCircle } from 'lucide-react';
+import { X, Anchor } from 'lucide-react';
 import { audioEngine } from '../audio/AudioEngine';
 
 interface StraitModalProps {
@@ -62,80 +62,83 @@ export const StraitModal: React.FC<StraitModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4"
       onClick={handleClose}
       role="dialog"
       aria-modal="true"
       aria-label={strait.name}
     >
       <div
-        className="w-[520px] max-w-[calc(100vw-2rem)] imperial-panel rounded-lg shadow-2xl border border-amber-500/40 overflow-hidden flex flex-col animate-fade-in"
+        className="px-panel w-[460px] max-w-[calc(100vw-2rem)] bg-[#191512] border border-[#6e5932] rounded-[2px] overflow-hidden flex flex-col animate-fade-in font-sans-ui text-[#e8dec6] select-none"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Header */}
-        <div className="imperial-header p-4 flex items-center justify-between">
-          <div className="flex items-center gap-3 min-w-0 flex-1">
-            <div className="p-2 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 shrink-0">
-              <Anchor size={20} />
-            </div>
+        {/* 40px Header */}
+        <div className="px-header h-10 px-3 flex items-center justify-between gap-2 bg-[#14110f] border-b border-[#6e5932] shrink-0">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            <Anchor size={14} className="text-[#c4a052]/80 shrink-0" />
             <div className="min-w-0">
-              <h2 className="font-royal font-bold text-amber-300 text-lg leading-tight truncate">{strait.name}</h2>
-              <span className="text-xs text-slate-300">
-                {strait.type === 'strait' ? 'Strategischer maritimer Engpass (Chokepoint)' : 'Bedeutende Handelswasserstraße'}
+              <h2 className="font-royal font-semibold text-[#e8dec6] text-[13px] leading-tight truncate">
+                {strait.name}
+              </h2>
+              <span className="text-[10px] text-[#8a7d66] leading-none block truncate">
+                {strait.type === 'strait' ? 'Meerenge' : 'Handelswasserstraße'}
               </span>
             </div>
           </div>
           <button
             onClick={handleClose}
-            className="p-1.5 rounded text-slate-400 hover:text-white hover:bg-slate-800 transition shrink-0"
+            className="w-6 h-6 flex items-center justify-center rounded-[2px] text-[#8a7d66] hover:text-[#e8dec6] hover:bg-[#241e19] transition-colors shrink-0"
             title="Schließen"
             aria-label="Schließen"
           >
-            <X size={18} />
+            <X size={14} />
           </button>
         </div>
 
         {/* Body */}
-        <div className="p-5 space-y-4 text-xs">
-          {/* Controlling Nation */}
-          <div className="p-3 rounded bg-slate-900/80 border border-slate-800 flex items-center justify-between gap-2">
-            <div className="min-w-0">
-              <div className="text-[11px] text-slate-400">Kontrollierender Staat:</div>
-              <div className="font-bold text-sm text-slate-100 flex items-center gap-2 mt-0.5 truncate">
+        <div className="text-[11px] divide-y divide-[#2a231c]">
+          {/* Controller row + status badge */}
+          <div className="px-row px-3 py-2 flex items-center justify-between gap-2 bg-[#14110f]/60">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="text-[10px] uppercase tracking-wider text-[#8a7d66] shrink-0">Kontrolle</span>
+              <span className="flex items-center gap-1.5 text-[#e8dec6] font-medium truncate">
                 {controller?.flag && (
                   <img
                     src={controller.flag}
                     alt="Flagge"
-                    className="w-5 h-3.5 object-cover rounded shadow shrink-0"
+                    className="w-5 h-3.5 object-cover rounded-[1px] shrink-0"
                     onError={(e) => { (e.target as HTMLElement).style.display = 'none'; }}
                   />
                 )}
                 <span className="truncate">{controller?.name || 'Niemand'}</span>
-              </div>
+              </span>
             </div>
 
-            <div className={`px-2.5 py-1 rounded text-xs font-semibold shrink-0 ${
-              isBlockaded
-                ? 'bg-rose-950/80 border border-rose-600 text-rose-300'
-                : 'bg-emerald-950/80 border border-emerald-600 text-emerald-300'
-            }`}>
-              {isBlockaded ? 'BLOCKIERT' : 'OFFEN'}
-            </div>
+            <span
+              className={`px-2 py-0.5 rounded-[2px] text-[10px] font-medium border shrink-0 ${
+                isBlockaded
+                  ? 'bg-[#2a1614] border-[#c4544a]/60 text-[#d4827a]'
+                  : 'bg-[#1a2419] border-[#6ea36a]/60 text-[#9fc49a]'
+              }`}
+            >
+              {isBlockaded ? 'Blockiert' : 'Offen'}
+            </span>
           </div>
 
           {/* Description */}
-          <p className="text-slate-300 leading-relaxed bg-slate-950/40 p-3 rounded border border-slate-800/80">
-            {strait.description}
-          </p>
+          {strait.description && (
+            <div className="px-3 py-2 text-[#c2b49a] leading-snug">
+              {strait.description}
+            </div>
+          )}
 
-          {/* Toll rate settings */}
-          <div className="p-3 rounded bg-slate-900/80 border border-slate-800 space-y-2">
+          {/* Toll rate slider */}
+          <div className="px-3 py-2.5 space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <span className="font-semibold text-slate-100 flex items-center gap-1.5">
-                <Coins size={14} className="text-amber-400 shrink-0" />
-                Durchfahrtszoll (Sundzoll / Passagegebühr):
+              <span className="text-[#c2b49a]">Durchfahrtszoll</span>
+              <span className="tabular-nums font-medium text-[#c4a052]">
+                {tollRate} ₳ / Schiff
               </span>
-              <span className="font-mono font-bold text-amber-300 text-sm shrink-0">{tollRate} Taler / Schiff</span>
             </div>
 
             {isController ? (
@@ -145,68 +148,74 @@ export const StraitModal: React.FC<StraitModalProps> = ({
                 max="100"
                 value={tollRate}
                 onChange={e => setTollRate(parseInt(e.target.value, 10))}
-                className="w-full accent-amber-500 cursor-pointer"
+                className="px-slider w-full cursor-pointer accent-[#c4a052]"
+                aria-label="Durchfahrtszoll"
               />
             ) : (
-              <div className="text-[11px] text-slate-400 italic">
-                Nur die herrschende Krone ({controller?.name || 'unbekannt'}) kann die Zollsätze verändern.
+              <div className="text-[10px] text-[#8a7d66]">
+                Nur {controller?.name || 'die kontrollierende Macht'} kann den Zollsatz ändern.
               </div>
             )}
           </div>
 
           {/* Blockade control */}
           {isController && (
-            <div className="p-3 rounded bg-slate-900/80 border border-slate-800 flex items-center justify-between gap-3">
+            <div className="px-row px-3 py-2 flex items-center justify-between gap-3">
               <div className="min-w-0">
-                <div className="font-semibold text-slate-100 flex items-center gap-1.5">
-                  <ShieldAlert size={14} className="text-rose-400 shrink-0" />
-                  Militärische Seesperre / Blockade
-                </div>
-                <div className="text-[10px] text-slate-400">
-                  Blockiert fremde Kriegsschiffe und stoppt feindlichen Konvoihandel.
+                <div className="text-[#e8dec6]">Seesperre & Blockade</div>
+                <div className="text-[10px] text-[#8a7d66]">
+                  Sperrt fremde Schiffe und feindlichen Handel.
                 </div>
               </div>
 
               <button
                 onClick={handleToggleBlockade}
-                className={`px-3 py-1.5 rounded font-bold transition text-xs shrink-0 ${
+                className={
                   isBlockaded
-                    ? 'bg-rose-600 text-white hover:bg-rose-700'
-                    : 'imperial-btn text-slate-300 hover:text-white'
-                }`}
+                    ? 'px-btn px-btn-danger px-2.5 py-1 rounded-[2px] border border-[#c4544a] bg-[#2a1614] text-[#e0938b] hover:bg-[#381d1a] text-[10px] font-medium shrink-0 transition-colors'
+                    : 'px-btn px-2.5 py-1 rounded-[2px] border border-[#6e5932] bg-[#14110f] text-[#e8dec6] hover:border-[#c4a052] hover:bg-[#241e19] text-[10px] font-medium shrink-0 transition-colors'
+                }
               >
-                {isBlockaded ? 'Blockade beenden' : 'Blockade verhängen'}
+                {isBlockaded ? 'Aufheben' : 'Blockieren'}
               </button>
             </div>
           )}
 
           {/* Free passage agreements */}
-          <div>
-            <div className="font-semibold text-slate-200 mb-1.5 flex items-center gap-1.5">
-              <CheckCircle size={13} className="text-emerald-400" />
-              Vertragliche Sonderrechte & Freie Durchfahrt:
+          <div className="px-3 py-2">
+            <div className="text-[10px] uppercase tracking-wider text-[#8a7d66] mb-1.5">
+              Freie Durchfahrt
             </div>
-            <div className="flex flex-wrap gap-1.5">
+            <div className="flex flex-wrap gap-1">
               {strait.freePassageAgreements && strait.freePassageAgreements.length > 0 ? (
                 strait.freePassageAgreements.map(tag => (
-                  <span key={tag} className="px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300 text-[11px]">
+                  <span
+                    key={tag}
+                    className="px-1.5 py-0.5 rounded-[2px] bg-[#14110f] border border-[#3a3026] text-[#c2b49a] text-[10px]"
+                  >
                     {nations[tag] ? nations[tag].name : tag}
                   </span>
                 ))
               ) : (
-                <span className="text-[11px] text-slate-500 italic">Keine bilateralen Freipassverträge aktiv</span>
+                <span className="text-[10px] text-[#8a7d66]">Keine aktiven Verträge</span>
               )}
             </div>
           </div>
         </div>
 
         {/* Footer */}
-        <div className="imperial-header p-3 flex items-center justify-end gap-2">
-          <button onClick={handleClose} className="imperial-btn text-xs">
+        <div className="px-footer px-3 py-2 bg-[#14110f] border-t border-[#3a3026] flex items-center justify-end gap-2 shrink-0">
+          <button
+            onClick={handleClose}
+            className="px-btn px-3 py-1 rounded-[2px] border border-[#6e5932] bg-[#14110f] text-[#c2b49a] hover:border-[#c4a052] hover:text-[#e8dec6] text-[11px] font-medium transition-colors"
+          >
             Schließen
           </button>
           {isController && (
-            <button onClick={handleSave} className="imperial-btn-gold text-xs">
+            <button
+              onClick={handleSave}
+              className="px-btn px-btn-active px-3 py-1 rounded-[2px] border border-[#c4a052] bg-[#2a2216] text-[#e8dec6] hover:bg-[#382d1d] text-[11px] font-medium transition-colors"
+            >
               Erlass durchsetzen
             </button>
           )}

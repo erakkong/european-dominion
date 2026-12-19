@@ -52,67 +52,57 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     return (
       <div
         role="alert"
-        className="fixed inset-0 z-[200] flex items-center justify-center bg-[#06090f] p-4 select-none"
-        style={{
-          backgroundImage:
-            'radial-gradient(circle at center, rgba(22, 30, 48, 0.6) 0%, rgba(6, 9, 15, 1) 70%)',
-        }}
+        className="fixed inset-0 z-[200] flex items-center justify-center bg-[#0f0c0a] p-4 select-none font-sans-ui"
       >
-        <div className="relative w-full max-w-lg imperial-panel rounded-md overflow-hidden">
-          {/* Ornate gold corner accents */}
-          <div className="absolute top-1.5 left-1.5 w-2.5 h-2.5 border-t border-l border-[#d4af37]/60 pointer-events-none" />
-          <div className="absolute top-1.5 right-1.5 w-2.5 h-2.5 border-t border-r border-[#d4af37]/60 pointer-events-none" />
-          <div className="absolute bottom-1.5 left-1.5 w-2.5 h-2.5 border-b border-l border-[#d4af37]/60 pointer-events-none" />
-          <div className="absolute bottom-1.5 right-1.5 w-2.5 h-2.5 border-b border-r border-[#d4af37]/60 pointer-events-none" />
-
+        <div className="w-full max-w-lg px-panel rounded-[2px] bg-[#191512] border border-[#6e5932] shadow-2xl overflow-hidden">
           {/* Header */}
-          <div className="imperial-header px-5 py-4 flex items-center gap-3.5">
-            <div className="w-10 h-10 rounded-full bg-gradient-to-br from-[#a8252d] to-[#5a1015] border border-[#d4af37] shadow-lg flex items-center justify-center shrink-0">
-              <ShieldAlert size={20} className="text-amber-200" aria-hidden="true" />
+          <div className="px-header px-4 py-3 flex items-center gap-3 bg-[#14110f] border-b border-[#6e5932]">
+            <div className="w-8 h-8 rounded-[2px] bg-[#2a1412] border border-[#c4544a]/70 flex items-center justify-center shrink-0">
+              <ShieldAlert size={16} className="text-[#c4544a]" aria-hidden="true" />
             </div>
             <div className="min-w-0">
-              <p className="font-royal text-[10px] uppercase tracking-[0.2em] text-amber-400/80">
+              <p className="font-sans-ui text-[10px] uppercase tracking-[0.14em] text-[#8a7d66]">
                 Kaiserliche Reichskanzlei
               </p>
-              <h1 className="font-royal text-base sm:text-lg font-bold text-amber-100 leading-snug text-gold-glow">
+              <h1 className="font-royal text-[15px] font-semibold text-[#e8dec6] leading-snug">
                 {title}
               </h1>
             </div>
           </div>
 
           {/* Body */}
-          <div className="px-5 py-5 space-y-4">
-            <p className="font-parchment text-sm sm:text-base text-slate-200/90 leading-relaxed">
+          <div className="px-4 py-4 space-y-4 bg-[#191512]">
+            <p className="font-sans-ui text-xs text-[#c2b49a] leading-relaxed">
               Die Darstellung musste aus Sicherheitsgründen unterbrochen werden. Bitte lade die
               Seite neu, um das Spiel in einem stabilen Zustand fortzusetzen.
             </p>
 
             {/* Collapsible error details */}
             {error && (
-              <div className="imperial-recessed-slot rounded overflow-hidden">
+              <div className="rounded-[2px] bg-[#14110f] border border-[#6e5932]/50 overflow-hidden">
                 <button
                   type="button"
                   onClick={this.toggleDetails}
-                  className="w-full flex items-center justify-between px-3 py-2 text-xs font-sans-ui text-amber-200/90 hover:text-amber-100 transition-colors cursor-pointer"
+                  className="w-full flex items-center justify-between px-3 py-2 text-xs font-sans-ui text-[#e8dec6] hover:bg-[#1e1914] transition-colors cursor-pointer"
                   aria-expanded={showDetails}
                 >
                   <span className="font-medium">
                     {showDetails ? 'Fehlerdetails ausblenden' : 'Fehlerdetails anzeigen'}
                   </span>
                   {showDetails ? (
-                    <ChevronUp size={14} className="text-amber-400 shrink-0" aria-hidden="true" />
+                    <ChevronUp size={14} className="text-[#c4a052] shrink-0" aria-hidden="true" />
                   ) : (
-                    <ChevronDown size={14} className="text-amber-400 shrink-0" aria-hidden="true" />
+                    <ChevronDown size={14} className="text-[#c4a052] shrink-0" aria-hidden="true" />
                   )}
                 </button>
 
                 {showDetails && (
-                  <div className="border-t border-[#9a7b2c]/30 px-3 py-2.5 bg-[#060a12]/90 max-h-40 overflow-auto select-text">
-                    <p className="font-mono text-[11px] text-rose-300 break-words">
+                  <div className="border-t border-[#6e5932]/40 px-3 py-2.5 bg-[#0f0c0a] max-h-40 overflow-auto select-text">
+                    <p className="font-mono text-[11px] text-[#c4544a] break-words">
                       {error.name}: {error.message}
                     </p>
                     {errorInfo?.componentStack && (
-                      <pre className="mt-2 font-mono text-[10px] leading-relaxed text-slate-400 whitespace-pre-wrap break-words">
+                      <pre className="mt-2 font-mono text-[10px] leading-relaxed text-[#8a7d66] whitespace-pre-wrap break-words">
                         {errorInfo.componentStack.trim()}
                       </pre>
                     )}
@@ -121,16 +111,13 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
               </div>
             )}
 
-            <div className="regal-divider" />
-
-            {/* Actions */}
-            <div className="flex justify-end">
+            <div className="border-t border-[#6e5932]/40 pt-3 flex justify-end">
               <button
                 type="button"
                 onClick={this.handleReload}
-                className="imperial-btn-gold px-4 py-2 rounded text-xs sm:text-sm inline-flex items-center gap-2"
+                className="px-btn-primary px-4 py-1.5 rounded-[2px] bg-[#6e5932] hover:bg-[#c4a052] text-[#0f0c0a] font-sans-ui font-semibold text-xs inline-flex items-center gap-2 transition-colors"
               >
-                <RotateCw size={14} aria-hidden="true" />
+                <RotateCw size={13} aria-hidden="true" />
                 <span>Neu laden</span>
               </button>
             </div>

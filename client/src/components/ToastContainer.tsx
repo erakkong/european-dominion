@@ -18,63 +18,58 @@ const TOAST_STYLES: Record<
   {
     border: string;
     accentBar: string;
-    iconBg: string;
     iconColor: string;
     titleColor: string;
     Icon: LucideIcon;
   }
 > = {
   info: {
-    border: 'border-[#d4af37]/45',
-    accentBar: 'bg-gradient-to-b from-[#f3d576] to-[#9a7b2c]',
-    iconBg: 'bg-[#1c263c] border-[#d4af37]/40',
-    iconColor: 'text-amber-300',
-    titleColor: 'text-amber-100',
+    border: 'border-[#6e5932]',
+    accentBar: 'bg-[#c4a052]',
+    iconColor: 'text-[#c4a052]',
+    titleColor: 'text-[#e8dec6]',
     Icon: Info,
   },
   success: {
-    border: 'border-emerald-500/45',
-    accentBar: 'bg-gradient-to-b from-emerald-300 to-emerald-600',
-    iconBg: 'bg-emerald-950/70 border-emerald-500/40',
-    iconColor: 'text-emerald-300',
-    titleColor: 'text-emerald-100',
+    border: 'border-[#6ea36a]/70',
+    accentBar: 'bg-[#6ea36a]',
+    iconColor: 'text-[#6ea36a]',
+    titleColor: 'text-[#e8dec6]',
     Icon: CheckCircle2,
   },
   warning: {
-    border: 'border-amber-500/55',
-    accentBar: 'bg-gradient-to-b from-amber-300 to-orange-600',
-    iconBg: 'bg-amber-950/70 border-amber-500/45',
-    iconColor: 'text-amber-300',
-    titleColor: 'text-amber-100',
+    border: 'border-[#c4a052]/80',
+    accentBar: 'bg-[#c4a052]',
+    iconColor: 'text-[#c4a052]',
+    titleColor: 'text-[#e8dec6]',
     Icon: AlertTriangle,
   },
   error: {
-    border: 'border-rose-500/55',
-    accentBar: 'bg-gradient-to-b from-rose-400 to-[#7a141b]',
-    iconBg: 'bg-rose-950/80 border-rose-500/45',
-    iconColor: 'text-rose-300',
-    titleColor: 'text-rose-100',
+    border: 'border-[#c4544a]/80',
+    accentBar: 'bg-[#c4544a]',
+    iconColor: 'text-[#c4544a]',
+    titleColor: 'text-[#e8dec6]',
     Icon: XCircle,
   },
 };
 
 const KEYFRAMES_CSS = `
-@keyframes paxToastEnter {
+@keyframes pxToastEnter {
   from {
     opacity: 0;
-    transform: translate3d(20px, 8px, 0) scale(0.97);
+    transform: translate3d(16px, 0, 0);
   }
   to {
     opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
+    transform: translate3d(0, 0, 0);
   }
 }
-.pax-toast-enter {
-  animation: paxToastEnter 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+.px-toast-enter {
+  animation: pxToastEnter 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
   will-change: transform, opacity;
 }
 @media (prefers-reduced-motion: reduce) {
-  .pax-toast-enter {
+  .px-toast-enter {
     animation: none;
   }
 }
@@ -91,7 +86,7 @@ export const ToastContainer: React.FC<ToastContainerProps> = ({ toasts, onDismis
       <div
         role="region"
         aria-label="Benachrichtigungen"
-        className="fixed bottom-14 right-4 z-[120] flex flex-col-reverse gap-2 w-[min(21rem,calc(100vw-2rem))] pointer-events-none select-none"
+        className="fixed bottom-11 right-3 z-[120] flex flex-col-reverse gap-1.5 w-[min(20rem,calc(100vw-1.5rem))] pointer-events-none select-none font-sans-ui"
       >
         {toasts.map((toast) => {
           const style = TOAST_STYLES[toast.type];
@@ -101,34 +96,24 @@ export const ToastContainer: React.FC<ToastContainerProps> = ({ toasts, onDismis
             <div
               key={toast.id}
               role={toast.type === 'error' ? 'alert' : 'status'}
-              className={`pax-toast-enter pointer-events-auto relative flex items-start gap-2.5 overflow-hidden rounded border ${style.border} bg-[#0e1422]/95 px-3 py-2.5 shadow-[0_10px_28px_rgba(0,0,0,0.75),inset_0_1px_0_rgba(243,213,118,0.12)] backdrop-blur-md`}
+              className={`px-toast-enter pointer-events-auto relative flex items-start gap-2.5 overflow-hidden rounded-[2px] border ${style.border} bg-[#191512] pl-3 pr-2 py-2 shadow-xl`}
             >
               {/* Left accent stripe */}
               <div
-                className={`absolute left-0 top-0 bottom-0 w-[3px] ${style.accentBar}`}
-                aria-hidden="true"
-              />
-
-              {/* Subtle corner filigree */}
-              <div
-                className="absolute top-0.5 right-0.5 w-1.5 h-1.5 border-t border-r border-amber-300/25 pointer-events-none"
+                className={`absolute left-0 top-0 bottom-0 w-[2px] ${style.accentBar}`}
                 aria-hidden="true"
               />
 
               {/* Status Icon */}
-              <div
-                className={`mt-0.5 ml-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded border ${style.iconBg}`}
-              >
-                <IconComponent size={13} className={style.iconColor} aria-hidden={true} />
-              </div>
+              <IconComponent size={14} className={`mt-0.5 shrink-0 ${style.iconColor}`} aria-hidden={true} />
 
               {/* Content */}
-              <div className="min-w-0 flex-1 pr-1">
-                <p className={`font-royal text-xs font-bold leading-snug tracking-wide ${style.titleColor}`}>
+              <div className="min-w-0 flex-1">
+                <p className={`font-sans-ui text-xs font-semibold leading-snug ${style.titleColor}`}>
                   {toast.title}
                 </p>
                 {toast.message && (
-                  <p className="mt-0.5 font-sans-ui text-[11px] leading-snug text-slate-300/90 break-words">
+                  <p className="mt-0.5 font-sans-ui text-[11px] leading-snug text-[#c2b49a] break-words">
                     {toast.message}
                   </p>
                 )}
@@ -139,7 +124,7 @@ export const ToastContainer: React.FC<ToastContainerProps> = ({ toasts, onDismis
                 type="button"
                 onClick={() => onDismiss(toast.id)}
                 aria-label="Meldung schließen"
-                className="shrink-0 rounded p-0.5 text-slate-400 hover:bg-white/10 hover:text-amber-200 transition-colors cursor-pointer"
+                className="shrink-0 rounded-[2px] p-0.5 text-[#8a7d66] hover:text-[#e8dec6] transition-colors cursor-pointer"
               >
                 <X size={13} aria-hidden={true} />
               </button>

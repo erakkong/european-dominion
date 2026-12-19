@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { audioEngine } from '../audio/AudioEngine';
-import { X, Save, Upload, CheckCircle, AlertCircle } from 'lucide-react';
+import { X, Save, FolderOpen, CheckCircle, AlertCircle } from 'lucide-react';
 
 interface SaveLoadModalProps {
   isOpen: boolean;
@@ -96,7 +96,7 @@ export const SaveLoadModal = React.memo<SaveLoadModalProps>(({
       const res = await onSave(saveName.trim() || undefined);
       if (res?.success) {
         audioEngine.playSfx('save');
-        setStatusMsg(`Spielstand '${res.saveName}' erfolgreich gespeichert!`);
+        setStatusMsg(`Spielstand '${res.saveName}' erfolgreich gespeichert.`);
         setSaveName('');
         await fetchSaves();
       } else {
@@ -120,7 +120,7 @@ export const SaveLoadModal = React.memo<SaveLoadModalProps>(({
       const res = await onLoad(name);
       if (res?.success) {
         audioEngine.playSfx('load');
-        setStatusMsg(`Spielstand '${name}' erfolgreich geladen!`);
+        setStatusMsg(`Spielstand '${name}' erfolgreich geladen.`);
         clearCloseTimer();
         closeTimerRef.current = window.setTimeout(() => {
           closeTimerRef.current = null;
@@ -147,31 +147,36 @@ export const SaveLoadModal = React.memo<SaveLoadModalProps>(({
         if (e.target === e.currentTarget) handleClose();
       }}
       onWheel={(e) => e.stopPropagation()}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 overscroll-contain"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#0a0806]/80 p-4 overscroll-contain"
     >
-      <div className="w-[500px] max-w-[95vw] max-h-[90vh] pax-panel rounded-lg shadow-2xl border border-amber-500/40 overflow-hidden flex flex-col animate-in fade-in zoom-in-95 duration-150">
-        <div className="pax-header p-4 flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-2.5">
-            <Save size={18} className="text-amber-400" />
-            <h2 id="save-load-modal-title" className="font-royal font-bold text-amber-300 text-base">
-              Spielstand Speichern & Laden
+      <div className="w-[520px] max-w-[95vw] max-h-[88vh] px-panel rounded-[2px] bg-[#191512] border border-[#6e5932] shadow-2xl overflow-hidden flex flex-col font-sans-ui">
+        {/* Header */}
+        <div className="px-header px-4 py-2.5 flex items-center justify-between shrink-0 bg-[#14110f] border-b border-[#6e5932]">
+          <div className="flex items-center gap-2">
+            <Save size={15} className="text-[#c4a052] shrink-0" aria-hidden="true" />
+            <h2
+              id="save-load-modal-title"
+              className="font-royal font-semibold text-[#e8dec6] text-[14px] leading-tight"
+            >
+              Spielstand Speichern &amp; Laden
             </h2>
           </div>
           <button
             type="button"
             onClick={handleClose}
-            className="p-1.5 rounded text-slate-400 hover:text-white hover:bg-slate-800 transition"
+            className="px-btn p-1 rounded-[2px] text-[#8a7d66] hover:text-[#e8dec6] border border-transparent hover:border-[#6e5932] transition-colors shrink-0"
             aria-label="Dialog schließen"
           >
-            <X size={16} />
+            <X size={15} aria-hidden="true" />
           </button>
         </div>
 
-        <div className="p-5 space-y-4 text-xs overflow-y-auto overscroll-contain">
+        {/* Body */}
+        <div className="p-4 space-y-3.5 text-xs overflow-y-auto overscroll-contain bg-[#191512] font-sans-ui">
           {/* New Save Form */}
-          <form onSubmit={handleSave} className="p-3 rounded bg-slate-900/80 border border-slate-800 space-y-2">
-            <label htmlFor="save-name-input" className="font-semibold text-slate-200 block">
-              Neuen Spielstand anlegen:
+          <form onSubmit={handleSave} className="p-3 rounded-[2px] bg-[#14110f] border border-[#6e5932]/60 space-y-2">
+            <label htmlFor="save-name-input" className="text-[11px] font-medium text-[#c2b49a] block">
+              Neuen Spielstand anlegen
             </label>
             <div className="flex gap-2">
               <input
@@ -181,12 +186,12 @@ export const SaveLoadModal = React.memo<SaveLoadModalProps>(({
                 value={saveName}
                 onChange={(e) => setSaveName(e.target.value)}
                 disabled={isBusy}
-                className="flex-1 px-3 py-1.5 rounded bg-slate-950 border border-slate-700 text-slate-100 placeholder-slate-500 text-xs focus:outline-none focus:border-amber-400 disabled:opacity-50"
+                className="px-input flex-1 px-2.5 py-1.5 rounded-[2px] bg-[#0f0c0a] border border-[#6e5932]/70 text-[#e8dec6] placeholder:text-[#8a7d66] text-xs font-sans-ui focus:outline-none focus:border-[#c4a052] disabled:opacity-50"
               />
               <button
                 type="submit"
                 disabled={isBusy}
-                className="pax-btn-gold text-xs px-3 disabled:opacity-50"
+                className="px-btn-primary text-xs font-sans-ui font-semibold px-3 py-1.5 rounded-[2px] bg-[#6e5932] hover:bg-[#c4a052] text-[#0f0c0a] transition-colors whitespace-nowrap disabled:opacity-50 shrink-0"
               >
                 {isSaving ? 'Speichert...' : 'Speichern'}
               </button>
@@ -194,32 +199,40 @@ export const SaveLoadModal = React.memo<SaveLoadModalProps>(({
           </form>
 
           {errorMsg && (
-            <div className="p-2.5 rounded bg-rose-950/60 border border-rose-500/50 text-rose-300 flex items-center gap-2" role="alert">
-              <AlertCircle size={14} className="shrink-0" />
+            <div
+              className="px-3 py-2 rounded-[2px] bg-[#2a1412] border border-[#c4544a]/70 text-[#e8c2be] flex items-center gap-2 text-xs font-sans-ui"
+              role="alert"
+            >
+              <AlertCircle size={14} className="text-[#c4544a] shrink-0" aria-hidden="true" />
               <span>{errorMsg}</span>
             </div>
           )}
 
           {statusMsg && (
-            <div className="p-2.5 rounded bg-emerald-950/60 border border-emerald-500/50 text-emerald-300 flex items-center gap-2">
-              <CheckCircle size={14} className="shrink-0" />
+            <div className="px-3 py-2 rounded-[2px] bg-[#142214] border border-[#6ea36a]/70 text-[#c9e0c7] flex items-center gap-2 text-xs font-sans-ui">
+              <CheckCircle size={14} className="text-[#6ea36a] shrink-0" aria-hidden="true" />
               <span>{statusMsg}</span>
             </div>
           )}
 
-          {/* Saves List */}
-          <div className="space-y-2">
-            <span className="font-semibold text-slate-300 uppercase tracking-wider text-[11px] block">
-              Vorhandene Spielstände ({saves.length}):
-            </span>
+          {/* Saves Ledger */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between px-0.5">
+              <span className="font-medium text-[#c2b49a] uppercase tracking-wider text-[10px]">
+                Vorhandene Spielstände
+              </span>
+              <span className="text-[11px] text-[#8a7d66] tabular-nums">
+                {saves.length}
+              </span>
+            </div>
 
-            <div className="max-h-56 overflow-y-auto overscroll-contain space-y-1.5 pr-1">
+            <div className="max-h-60 overflow-y-auto overscroll-contain bg-[#14110f] border border-[#6e5932]/50 rounded-[2px] divide-y divide-[#6e5932]/25">
               {isLoadingSaves ? (
-                <div className="text-slate-400 italic p-3 text-center bg-slate-950/40 rounded border border-slate-800">
+                <div className="text-[#8a7d66] p-4 text-center text-xs">
                   Lade Spielstände...
                 </div>
               ) : saves.length === 0 ? (
-                <div className="text-slate-500 italic p-3 text-center bg-slate-950/40 rounded border border-slate-800">
+                <div className="text-[#8a7d66] p-4 text-center text-xs">
                   Noch keine gespeicherten Spielstände vorhanden.
                 </div>
               ) : (
@@ -228,11 +241,13 @@ export const SaveLoadModal = React.memo<SaveLoadModalProps>(({
                   return (
                     <div
                       key={s.name}
-                      className="p-2.5 rounded bg-slate-900/80 border border-slate-800 hover:border-slate-700 flex items-center justify-between gap-2"
+                      className="px-3 py-2 hover:bg-[#1e1914] transition-colors flex items-center justify-between gap-3"
                     >
                       <div className="min-w-0">
-                        <div className="font-semibold text-slate-100 text-xs truncate">{s.name}</div>
-                        <div className="text-[10px] text-slate-400">
+                        <div className="font-medium text-[#e8dec6] text-xs truncate">
+                          {s.name}
+                        </div>
+                        <div className="text-[10px] text-[#8a7d66] tabular-nums mt-0.5">
                           {new Date(s.modified).toLocaleString('de-DE')} · {Math.round(s.size / 1024)} KB
                         </div>
                       </div>
@@ -241,9 +256,9 @@ export const SaveLoadModal = React.memo<SaveLoadModalProps>(({
                         type="button"
                         disabled={isBusy}
                         onClick={() => handleLoad(s.name)}
-                        className="pax-btn flex items-center gap-1.5 text-xs py-1 px-2.5 text-amber-300 border-amber-500/40 hover:bg-amber-500/20 disabled:opacity-50 shrink-0"
+                        className="px-btn flex items-center gap-1.5 text-xs font-sans-ui py-1 px-2.5 rounded-[2px] bg-[#191512] text-[#e8dec6] border border-[#6e5932] hover:border-[#c4a052] transition-colors disabled:opacity-50 shrink-0"
                       >
-                        <Upload size={12} />
+                        <FolderOpen size={12} className="text-[#c4a052]" aria-hidden="true" />
                         <span>{isThisLoading ? 'Lädt...' : 'Laden'}</span>
                       </button>
                     </div>
@@ -254,8 +269,13 @@ export const SaveLoadModal = React.memo<SaveLoadModalProps>(({
           </div>
         </div>
 
-        <div className="pax-header p-3 flex justify-end shrink-0">
-          <button type="button" onClick={handleClose} className="pax-btn text-xs">
+        {/* Footer */}
+        <div className="px-footer px-4 py-2 flex justify-end shrink-0 bg-[#14110f] border-t border-[#6e5932]">
+          <button
+            type="button"
+            onClick={handleClose}
+            className="px-btn text-xs font-sans-ui px-3 py-1 rounded-[2px] bg-[#191512] border border-[#6e5932] text-[#e8dec6] hover:border-[#c4a052] transition-colors"
+          >
             Schließen
           </button>
         </div>

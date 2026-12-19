@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Nation, Strait } from '../types';
-import { X, TrendingUp, Lightbulb, Anchor, Package, CheckCircle2 } from 'lucide-react';
+import { X, TrendingUp, Lightbulb, Anchor, Package } from 'lucide-react';
 import { audioEngine } from '../audio/AudioEngine';
 
 interface RightPanelProps {
@@ -15,9 +15,9 @@ interface RightPanelProps {
 type RightTabId = 'economy' | 'tech' | 'straits';
 
 const TABS: ReadonlyArray<{ id: RightTabId; name: string; icon: React.ReactNode }> = [
-  { id: 'economy', name: 'Waren', icon: <Package size={12} className="shrink-0" /> },
-  { id: 'tech', name: 'Forschung', icon: <Lightbulb size={12} className="shrink-0" /> },
-  { id: 'straits', name: 'Meerengen', icon: <Anchor size={12} className="shrink-0" /> }
+  { id: 'economy', name: 'Waren', icon: <Package size={11} className="shrink-0" /> },
+  { id: 'tech', name: 'Forschung', icon: <Lightbulb size={11} className="shrink-0" /> },
+  { id: 'straits', name: 'Meerengen', icon: <Anchor size={11} className="shrink-0" /> }
 ];
 
 // 17th Century Historical Tech Tree
@@ -31,11 +31,11 @@ const TECH_TREE_1618: ReadonlyArray<{
   progress?: number;
 }> = [
   { id: 'heliocentrism', cat: 'Wissenschaft', name: 'Sternkunde & Naturphilosophie (Kepler)', desc: '+15% Forschungstempo, +10% Staatsverwaltung', cost: 120, completed: true },
-  { id: 'crop_rotation', cat: 'Landwirtschaft', name: 'Dreifelderwirtschaft & Drainage', desc: '+20% Getreideertrag in allen Provinzen', cost: 160, completed: true },
+  { id: 'crop_rotation', cat: 'Agrar', name: 'Dreifelderwirtschaft & Drainage', desc: '+20% Getreideertrag in allen Provinzen', cost: 160, completed: true },
   { id: 'tercio_tactics', cat: 'Militär', name: 'Niederländische & Spanische Heeresreform', desc: 'Verfeinerte Piken- und Musketierfeuerkraft', cost: 240, completed: false, progress: 70 },
   { id: 'cartography', cat: 'Navigation', name: 'Kupferstich-Kartographie & Sextant', desc: 'Sichere Seewege und erhöhte Hafenzölle', cost: 260, completed: false, progress: 35 },
   { id: 'double_entry', cat: 'Handel', name: 'Kaufmannsbuchführung & Wechselbriefe', desc: '+25% Handelseffizienz in allen Marktzentren', cost: 300, completed: false, progress: 0 },
-  { id: 'bastion_fortress', cat: 'Militär', name: 'Festungsbaukunst & Sternbastionen', desc: 'Mächtige Schanzenanlagen gegen schweres Belagerungsgeschütz', cost: 380, completed: false, progress: 0 }
+  { id: 'bastion_fortress', cat: 'Militär', name: 'Festungsbaukunst & Sternbastionen', desc: 'Schanzenanlagen gegen schweres Belagerungsgeschütz', cost: 380, completed: false, progress: 0 }
 ];
 
 const GOODS_1618: ReadonlyArray<{
@@ -44,11 +44,11 @@ const GOODS_1618: ReadonlyArray<{
   status: string;
   trend: 'stabil' | 'steigend';
 }> = [
-  { name: 'Getreide & Korn', basePrice: 1.2, status: 'Hoher Ertrag (+140t)', trend: 'stabil' },
-  { name: 'Bauholz & Teer', basePrice: 2.1, status: 'Starke Nachfrage (-20t)', trend: 'steigend' },
-  { name: 'Eisen & Waffenschmiede', basePrice: 3.6, status: 'Militärisch gedeckt', trend: 'stabil' },
-  { name: 'Salpeter & Schwarzpulver', basePrice: 5.5, status: 'Kriegsnachfrage hoch', trend: 'steigend' },
-  { name: 'Feintuch & Wollwaren', basePrice: 2.9, status: 'Exportware (+60t)', trend: 'stabil' }
+  { name: 'Getreide & Korn', basePrice: 1.2, status: '+140t Überschuss', trend: 'stabil' },
+  { name: 'Bauholz & Teer', basePrice: 2.1, status: '-20t Nachfrage', trend: 'steigend' },
+  { name: 'Eisen & Waffenschmiede', basePrice: 3.6, status: 'Gedeckt', trend: 'stabil' },
+  { name: 'Salpeter & Schwarzpulver', basePrice: 5.5, status: 'Kriegsnachfrage', trend: 'steigend' },
+  { name: 'Feintuch & Wollwaren', basePrice: 2.9, status: '+60t Export', trend: 'stabil' }
 ];
 
 export const RightPanel: React.FC<RightPanelProps> = React.memo(({
@@ -86,46 +86,44 @@ export const RightPanel: React.FC<RightPanelProps> = React.memo(({
 
   return (
     <aside
-      aria-label="Wirtschaft und Handel"
-      className="fixed top-14 right-3 bottom-12 w-[calc(100vw-1.5rem)] max-w-88 sm:w-96 sm:max-w-none z-40 imperial-panel rounded-lg shadow-2xl flex flex-col overflow-hidden animate-slide-in-right select-none border border-amber-500/40"
+      aria-label="Handelskammer"
+      className="px-panel fixed top-12 right-2 bottom-10 w-[320px] sm:w-[340px] max-w-[calc(100vw-1rem)] z-40 bg-[#14110f] border border-[#6e5932] rounded-[2px] flex flex-col overflow-hidden animate-slide-in-right select-none font-sans-ui text-[#e8dec6]"
     >
       {/* Header */}
-      <div className="imperial-header p-3.5 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="p-1.5 rounded bg-amber-500/20 border border-amber-500/40 text-amber-300 shrink-0">
-            <TrendingUp size={16} />
-          </div>
+      <div className="px-header h-10 shrink-0 bg-[#191512] border-b border-[#6e5932]/60 px-3 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <TrendingUp size={14} className="text-[#c4a052] shrink-0" />
           <div className="min-w-0">
-            <h2 className="font-royal font-bold text-amber-300 text-sm md:text-base leading-none truncate">
-              Handelskammer & Finanzen
+            <h2 className="font-royal font-semibold text-[#e8dec6] text-[13px] leading-none truncate">
+              Handelskammer
             </h2>
-            <span className="text-[11px] text-slate-300 font-parchment italic mt-0.5 block truncate">
-              Wirtschaftsraum & Technologien
+            <span className="text-[10px] text-[#8a7d66] leading-none mt-0.5 block truncate">
+              {playerNation.name}
             </span>
           </div>
         </div>
         <button
           type="button"
           onClick={handleClose}
-          className="p-1.5 rounded text-slate-400 hover:text-amber-300 hover:bg-slate-800 transition shrink-0"
+          className="p-1 rounded-[2px] text-[#8a7d66] hover:text-[#e8dec6] hover:bg-[#2a2318] transition-colors shrink-0 cursor-pointer"
           title="Schließen"
           aria-label="Panel schließen"
         >
-          <X size={16} />
+          <X size={14} />
         </button>
       </div>
 
       {/* Tabs */}
-      <div className="flex border-b border-amber-500/30 bg-slate-950 text-xs font-royal">
+      <div className="px-tabs flex shrink-0 bg-[#0f0c0a] border-b border-[#6e5932]/50">
         {TABS.map(t => (
           <button
             type="button"
             key={t.id}
             onClick={() => handleTabChange(t.id)}
-            className={`flex-1 py-2 px-1.5 font-bold flex items-center justify-center gap-1.5 transition text-[11px] whitespace-nowrap min-w-0 ${
+            className={`flex-1 py-2 px-1 flex items-center justify-center gap-1 text-[10px] uppercase tracking-[0.05em] font-medium whitespace-nowrap min-w-0 border-b-2 transition-colors cursor-pointer ${
               activeTab === t.id
-                ? 'text-amber-300 border-b-2 border-amber-400 bg-amber-500/10'
-                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900/50'
+                ? 'text-[#c4a052] border-[#c4a052] bg-[#191512]'
+                : 'text-[#8a7d66] border-transparent hover:text-[#c2b49a] hover:bg-[#191512]/60'
             }`}
           >
             {t.icon}
@@ -135,45 +133,40 @@ export const RightPanel: React.FC<RightPanelProps> = React.memo(({
       </div>
 
       {/* Body */}
-      <div className="flex-1 overflow-y-auto p-3.5 space-y-3 text-xs">
-        {/* ECONOMY & TRADE */}
+      <div className="flex-1 overflow-y-auto text-[11px]">
+        {/* ECONOMY & TRADE LEDGER */}
         {activeTab === 'economy' && (
-          <div className="space-y-3">
-            <div className="p-3 rounded imperial-card border-amber-500/30">
-              <span className="text-[10px] text-amber-400 font-royal font-bold uppercase tracking-wider block mb-1">
-                Kaufmannsordnung & Zölle
-              </span>
-              <div className="font-royal font-bold text-slate-100 text-sm truncate">
-                Wirtschafts- und Binnenmarkt von {playerNation.name}
-              </div>
-              <p className="text-[11px] text-slate-300 font-sans-ui mt-1 leading-relaxed">
-                Der freie Warenverkehr innerhalb der Grenzen stärkt den Wohlstand der Städte. Seezölle und Grenztarife sichern den fürstlichen Staatsschatz.
-              </p>
+          <div>
+            <div className="px-3 py-1.5 bg-[#0f0c0a] border-b border-[#6e5932]/35 grid grid-cols-[1fr_64px_56px] gap-2 text-[9px] uppercase tracking-[0.08em] text-[#8a7d66]">
+              <span>Ware</span>
+              <span className="text-right">Preis</span>
+              <span className="text-right">Trend</span>
             </div>
 
-            <div className="space-y-2">
-              <span className="text-[10px] text-slate-400 font-royal font-bold uppercase tracking-wider block">
-                Zentrale Handelsgüter der Epoche
-              </span>
-
+            <div className="divide-y divide-[#6e5932]/25">
               {GOODS_1618.map(g => (
-                <div key={g.name} className="p-2.5 rounded imperial-card flex items-center justify-between gap-2 text-xs">
+                <div
+                  key={g.name}
+                  className="px-row px-3 py-2 grid grid-cols-[1fr_64px_56px] items-center gap-2 hover:bg-[#1f1a15] transition-colors"
+                >
                   <div className="min-w-0">
-                    <div className="font-royal font-bold text-slate-100 text-xs truncate">{g.name}</div>
-                    <div className="text-[10px] text-slate-400 font-sans-ui mt-0.5 truncate">{g.status}</div>
+                    <div className="text-[11px] font-medium text-[#e8dec6] truncate leading-tight">
+                      {g.name}
+                    </div>
+                    <div className="text-[10px] text-[#8a7d66] truncate leading-tight">
+                      {g.status}
+                    </div>
                   </div>
-                  <div className="text-right shrink-0">
-                    <span className="font-mono font-bold text-amber-300 text-xs block tabular-nums">
-                      {g.basePrice.toFixed(2)} ₳
-                    </span>
-                    <span
-                      className={`text-[9px] font-sans-ui capitalize ${
-                        g.trend === 'steigend' ? 'text-amber-400' : 'text-emerald-400'
-                      }`}
-                    >
-                      {g.trend}
-                    </span>
-                  </div>
+                  <span className="text-[11px] font-medium text-[#e8dec6] text-right tabular-nums">
+                    {g.basePrice.toFixed(2)} ₳
+                  </span>
+                  <span
+                    className={`text-[10px] text-right capitalize ${
+                      g.trend === 'steigend' ? 'text-[#c9a456]' : 'text-[#6ea36a]'
+                    }`}
+                  >
+                    {g.trend}
+                  </span>
                 </div>
               ))}
             </div>
@@ -182,101 +175,106 @@ export const RightPanel: React.FC<RightPanelProps> = React.memo(({
 
         {/* 1618 HISTORICAL TECH TREE */}
         {activeTab === 'tech' && (
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] text-slate-400 font-royal font-bold uppercase tracking-wider truncate">
-                Fortschritt der Wissenschaften & Künste
+          <div>
+            <div className="px-3 py-2 bg-[#0f0c0a] border-b border-[#6e5932]/35 flex items-center justify-between gap-2">
+              <span className="text-[9px] uppercase tracking-[0.08em] text-[#8a7d66]">
+                Forschungspunkte
               </span>
-              <span className="text-[10px] font-mono font-bold text-sky-300 shrink-0 tabular-nums">
+              <span className="text-[11px] font-medium text-[#c4a052] tabular-nums shrink-0">
                 {researchPoints} RP
               </span>
             </div>
 
-            {TECH_TREE_1618.map(tech => (
-              <div key={tech.id} className="p-2.5 rounded imperial-card space-y-1.5">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0 flex-1">
-                    <span className="font-royal font-bold text-slate-100 text-xs block truncate">
-                      {tech.name}
-                    </span>
-                    <span className="inline-block mt-1 px-1.5 py-0.5 rounded bg-slate-950 text-amber-400 text-[9px] border border-amber-500/20 font-royal">
-                      {tech.cat}
-                    </span>
+            <div className="divide-y divide-[#6e5932]/25">
+              {TECH_TREE_1618.map(tech => (
+                <div key={tech.id} className="px-3 py-2.5 space-y-1">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <span className="text-[11px] font-medium text-[#e8dec6] leading-snug block">
+                        {tech.name}
+                      </span>
+                      <span className="inline-block mt-1 px-1.5 py-0.5 rounded-[2px] bg-[#191512] text-[#8a7d66] text-[9px] uppercase tracking-[0.05em] border border-[#6e5932]/35">
+                        {tech.cat}
+                      </span>
+                    </div>
+                    {tech.completed ? (
+                      <span className="text-[10px] text-[#6ea36a] tabular-nums shrink-0 pt-0.5">
+                        Erforscht
+                      </span>
+                    ) : (
+                      <span className="text-[10px] text-[#c2b49a] tabular-nums shrink-0 pt-0.5">
+                        {tech.progress ?? 0}% · {tech.cost} RP
+                      </span>
+                    )}
                   </div>
-                  {tech.completed ? (
-                    <span className="flex items-center gap-1 text-[10px] font-bold text-emerald-400 font-mono shrink-0">
-                      <CheckCircle2 size={12} className="shrink-0" /> Erforscht
-                    </span>
-                  ) : (
-                    <span className="text-[10px] font-bold text-amber-400 font-mono shrink-0 tabular-nums">
-                      {tech.progress ?? 0}% ({tech.cost} RP)
-                    </span>
+
+                  <p className="text-[10px] text-[#8a7d66] leading-snug">{tech.desc}</p>
+
+                  {!tech.completed && (
+                    <div className="px-bar w-full h-1 bg-[#0f0c0a] border border-[#6e5932]/30 rounded-none overflow-hidden pt-0">
+                      <div
+                        className="h-full bg-[#c4a052]"
+                        style={{ width: `${tech.progress ?? 0}%` }}
+                      />
+                    </div>
                   )}
                 </div>
-
-                <p className="text-[11px] text-slate-300 font-sans-ui">{tech.desc}</p>
-
-                {!tech.completed && (
-                  <div className="w-full bg-slate-950 h-1.5 rounded-full overflow-hidden border border-amber-500/30 mt-1">
-                    <div
-                      className="bg-gradient-to-r from-amber-500 to-amber-300 h-full"
-                      style={{ width: `${tech.progress ?? 0}%` }}
-                    />
-                  </div>
-                )}
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
         )}
 
         {/* STRAITS & CHOKEPOINTS */}
         {activeTab === 'straits' && (
-          <div className="space-y-2.5">
-            <span className="text-[10px] text-slate-400 font-royal font-bold uppercase tracking-wider block">
-              Strategische Meerengen & Passagen
-            </span>
+          <div>
+            <div className="px-3 py-1.5 bg-[#0f0c0a] border-b border-[#6e5932]/35 flex items-center justify-between text-[9px] uppercase tracking-[0.08em] text-[#8a7d66]">
+              <span>Meerenge & Kontrolle</span>
+              <span>Zoll</span>
+            </div>
 
             {straitList.length === 0 ? (
-              <div className="p-3 rounded imperial-card text-center text-[11px] text-slate-400 font-parchment italic">
-                Derzeit sind keine strategischen Meerengen verzeichnet.
+              <div className="px-3 py-6 text-center text-[11px] text-[#8a7d66]">
+                Keine strategischen Meerengen verzeichnet.
               </div>
             ) : (
-              straitList.map(strait => {
-                const controller = strait.controllingNation ? nations[strait.controllingNation] : null;
+              <div className="divide-y divide-[#6e5932]/25">
+                {straitList.map(strait => {
+                  const controller = strait.controllingNation ? nations[strait.controllingNation] : null;
 
-                return (
-                  <button
-                    type="button"
-                    key={strait.id}
-                    onClick={() => handleSelectStrait(strait)}
-                    className="w-full text-left p-2.5 rounded imperial-card cursor-pointer hover:border-amber-400/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-amber-400 transition group space-y-1"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-royal font-bold text-amber-300 group-hover:text-amber-200 text-xs truncate min-w-0">
-                        {strait.name}
-                      </span>
-                      <span
-                        className={`text-[10px] font-bold font-mono px-1.5 py-0.5 rounded border shrink-0 ${
-                          strait.isBlockaded
-                            ? 'bg-rose-950/80 text-rose-300 border-rose-500/50'
-                            : 'bg-emerald-950/80 text-emerald-300 border-emerald-500/50'
-                        }`}
-                      >
-                        {strait.isBlockaded ? 'Blockiert' : 'Offen'}
-                      </span>
-                    </div>
+                  return (
+                    <button
+                      type="button"
+                      key={strait.id}
+                      onClick={() => handleSelectStrait(strait)}
+                      className="px-row w-full text-left px-3 py-2 cursor-pointer hover:bg-[#1f1a15] focus-visible:outline-none focus-visible:bg-[#2a2318] transition-colors group space-y-1"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-medium text-[#e8dec6] group-hover:text-[#c4a052] truncate min-w-0 transition-colors">
+                          {strait.name}
+                        </span>
+                        <span
+                          className={`text-[9px] uppercase tracking-[0.05em] px-1.5 py-0.5 rounded-[2px] border shrink-0 ${
+                            strait.isBlockaded
+                              ? 'bg-[#2a1715] text-[#c77870] border-[#8a3c35]/60'
+                              : 'bg-[#152216] text-[#6ea36a] border-[#436942]/60'
+                          }`}
+                        >
+                          {strait.isBlockaded ? 'Blockiert' : 'Offen'}
+                        </span>
+                      </div>
 
-                    <div className="flex items-center justify-between gap-2 text-[11px] text-slate-300 font-sans-ui">
-                      <span className="truncate min-w-0">
-                        Kontrolle: <strong className="text-slate-100">{controller ? controller.name : 'Neutral'}</strong>
-                      </span>
-                      <span className="font-mono text-amber-400 font-bold shrink-0 tabular-nums">
-                        {strait.tollRateGoldPerShip} ₳ / Schiff
-                      </span>
-                    </div>
-                  </button>
-                );
-              })
+                      <div className="flex items-center justify-between gap-2 text-[10px]">
+                        <span className="text-[#8a7d66] truncate min-w-0">
+                          Kontrolle: <span className="text-[#c2b49a]">{controller ? controller.name : 'Neutral'}</span>
+                        </span>
+                        <span className="text-[#c4a052] font-medium shrink-0 tabular-nums">
+                          {strait.tollRateGoldPerShip} ₳/Schiff
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
             )}
           </div>
         )}

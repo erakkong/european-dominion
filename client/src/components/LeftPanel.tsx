@@ -13,10 +13,10 @@ interface LeftPanelProps {
 type LeftTabId = 'politics' | 'dynasty' | 'diplomacy' | 'missions';
 
 const TABS: ReadonlyArray<{ id: LeftTabId; name: string; icon: React.ReactNode }> = [
-  { id: 'politics', name: 'Gesetze', icon: <Scale size={12} className="shrink-0" /> },
-  { id: 'dynasty', name: 'Dynastie', icon: <Crown size={12} className="shrink-0" /> },
-  { id: 'diplomacy', name: 'Diplomatie', icon: <HeartHandshake size={12} className="shrink-0" /> },
-  { id: 'missions', name: 'Ziele', icon: <ScrollText size={12} className="shrink-0" /> }
+  { id: 'politics', name: 'Gesetze', icon: <Scale size={11} className="shrink-0" /> },
+  { id: 'dynasty', name: 'Dynastie', icon: <Crown size={11} className="shrink-0" /> },
+  { id: 'diplomacy', name: 'Diplomatie', icon: <HeartHandshake size={11} className="shrink-0" /> },
+  { id: 'missions', name: 'Ziele', icon: <ScrollText size={11} className="shrink-0" /> }
 ];
 
 const MISSIONS: ReadonlyArray<{
@@ -27,26 +27,26 @@ const MISSIONS: ReadonlyArray<{
 }> = [
   {
     title: 'Konsolidierung des Kernreiches',
-    desc: 'Sichert die Grenzen gegen Übergriffe und baut die Residenzstadt zur Prachtmetropole aus.',
+    desc: 'Grenzen sichern und Residenzstadt ausbauen.',
     reward: '+50 Prestige, +15% Steuern',
     progress: 80
   },
   {
     title: 'Herrschaft über die Fluss- & Seezölle',
-    desc: 'Kontrolliert die strategischen Wasserwege und baut Seehäfen an den Küsten aus.',
+    desc: 'Strategische Wasserwege kontrollieren, Seehäfen ausbauen.',
     reward: '+25% Handelsvolumen',
     progress: 50
   },
   {
     title: 'Die Kaiserkrone Europas',
-    desc: 'Erlangt den obersten Großmachtstatus durch Bündnisse und militärische Vorherrschaft.',
-    reward: 'Kaiserliche Hegemonie!',
+    desc: 'Großmachtstatus durch Bündnisse und Stärke erlangen.',
+    reward: 'Kaiserliche Hegemonie',
     progress: 30
   }
 ];
 
 const FLAG_FALLBACK_SRC =
-  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='16' viewBox='0 0 24 16'%3E%3Crect width='24' height='16' rx='2' fill='%231e293b'/%3E%3Cpath d='M0 8h24M12 0v16' stroke='%23d97706' stroke-width='2' stroke-opacity='0.6'/%3E%3C/svg%3E";
+  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='16' viewBox='0 0 24 16'%3E%3Crect width='24' height='16' fill='%23191512'/%3E%3Cpath d='M0 8h24M12 0v16' stroke='%23c4a052' stroke-width='1.5' stroke-opacity='0.6'/%3E%3C/svg%3E";
 
 export const LeftPanel: React.FC<LeftPanelProps> = React.memo(({
   playerNation,
@@ -80,49 +80,48 @@ export const LeftPanel: React.FC<LeftPanelProps> = React.memo(({
   const ruler = playerNation.ruler;
   const rulerTraits = ruler?.traits ?? [];
   const laws = playerNation.laws;
+  const legitimacy = ruler?.legitimacy ?? 0;
 
   return (
     <aside
-      aria-label="Staatsrat und Hofstaat"
-      className="fixed top-14 left-3 bottom-12 w-[calc(100vw-1.5rem)] max-w-88 sm:w-96 sm:max-w-none z-40 imperial-panel rounded-lg shadow-2xl flex flex-col overflow-hidden animate-slide-in-left select-none border border-amber-500/40"
+      aria-label="Staatsrat"
+      className="px-panel fixed top-12 left-2 bottom-10 w-[320px] sm:w-[340px] max-w-[calc(100vw-1rem)] z-40 bg-[#14110f] border border-[#6e5932] rounded-[2px] flex flex-col overflow-hidden animate-slide-in-left select-none font-sans-ui text-[#e8dec6]"
     >
       {/* Header */}
-      <div className="imperial-header p-3.5 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="p-1.5 rounded bg-amber-500/20 border border-amber-500/40 text-amber-300 shrink-0">
-            <Crown size={16} />
-          </div>
+      <div className="px-header h-10 shrink-0 bg-[#191512] border-b border-[#6e5932]/60 px-3 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <Crown size={14} className="text-[#c4a052] shrink-0" />
           <div className="min-w-0">
-            <h2 className="font-royal font-bold text-amber-300 text-sm md:text-base leading-none truncate">
-              Staatsrat & Hofstaat
+            <h2 className="font-royal font-semibold text-[#e8dec6] text-[13px] leading-none truncate">
+              Staatsrat
             </h2>
-            <span className="text-[11px] text-slate-300 font-parchment italic mt-0.5 block truncate">
-              Regentschaft von {playerNation.name}
+            <span className="text-[10px] text-[#8a7d66] leading-none mt-0.5 block truncate">
+              {playerNation.name}
             </span>
           </div>
         </div>
         <button
           type="button"
           onClick={handleClose}
-          className="p-1.5 rounded text-slate-400 hover:text-amber-300 hover:bg-slate-800 transition shrink-0"
+          className="p-1 rounded-[2px] text-[#8a7d66] hover:text-[#e8dec6] hover:bg-[#2a2318] transition-colors shrink-0 cursor-pointer"
           title="Schließen"
           aria-label="Panel schließen"
         >
-          <X size={16} />
+          <X size={14} />
         </button>
       </div>
 
       {/* Tabs */}
-      <div className="flex border-b border-amber-500/30 bg-slate-950 text-xs font-royal">
+      <div className="px-tabs flex shrink-0 bg-[#0f0c0a] border-b border-[#6e5932]/50">
         {TABS.map(t => (
           <button
             type="button"
             key={t.id}
             onClick={() => handleTabChange(t.id)}
-            className={`flex-1 py-2 px-1 font-bold flex items-center justify-center gap-1 transition text-[10px] sm:text-[11px] whitespace-nowrap min-w-0 ${
+            className={`flex-1 py-2 px-1 flex items-center justify-center gap-1 text-[10px] uppercase tracking-[0.05em] font-medium whitespace-nowrap min-w-0 border-b-2 transition-colors cursor-pointer ${
               activeTab === t.id
-                ? 'text-amber-300 border-b-2 border-amber-400 bg-amber-500/10'
-                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900/50'
+                ? 'text-[#c4a052] border-[#c4a052] bg-[#191512]'
+                : 'text-[#8a7d66] border-transparent hover:text-[#c2b49a] hover:bg-[#191512]/60'
             }`}
           >
             {t.icon}
@@ -132,56 +131,56 @@ export const LeftPanel: React.FC<LeftPanelProps> = React.memo(({
       </div>
 
       {/* Body */}
-      <div className="flex-1 overflow-y-auto p-3.5 space-y-3 text-xs">
+      <div className="flex-1 overflow-y-auto text-[11px]">
         {/* POLITICS & LAWS */}
         {activeTab === 'politics' && (
-          <div className="space-y-3">
-            <div className="p-3 rounded imperial-card border-amber-500/30">
-              <span className="text-[10px] text-amber-400 font-royal font-bold uppercase tracking-wider block mb-1">
-                Staatsordnung des Jahres 1618
+          <div>
+            <div className="px-3 py-2 bg-[#0f0c0a]/60 border-b border-[#6e5932]/30 flex items-center justify-between gap-2">
+              <span className="text-[10px] uppercase tracking-[0.06em] text-[#8a7d66]">
+                Staatsform
               </span>
-              <div className="font-royal font-bold text-slate-100 text-sm truncate">
+              <span className="text-[11px] font-medium text-[#e8dec6] truncate">
                 {playerNation.government}
-              </div>
-              <p className="text-[11px] text-slate-300 font-sans-ui mt-1 leading-relaxed">
-                Der Monarch regiert mit fürstlicher Autorität über Lehnswesen, Finanzen, Bündnisse und Kriegszüge.
-              </p>
+              </span>
             </div>
 
-            <div className="space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] text-slate-400 font-royal font-bold uppercase tracking-wider">
-                  Grundgesetze & Verordnungen
-                </span>
-                <span className="text-[9px] text-slate-500 font-sans-ui uppercase tracking-wider shrink-0">
-                  Nur Ansicht
-                </span>
-              </div>
+            <div className="px-3 py-1.5 bg-[#0f0c0a] border-b border-[#6e5932]/35 flex items-center justify-between gap-2">
+              <span className="text-[9px] uppercase tracking-[0.08em] text-[#8a7d66]">
+                Grundgesetz
+              </span>
+              <span className="text-[9px] uppercase tracking-[0.08em] text-[#8a7d66]">
+                Ansicht
+              </span>
+            </div>
 
+            <div className="divide-y divide-[#6e5932]/25">
               {[
-                { title: 'Fürstliche Macht & Regentschaft', active: laws?.power, options: ['Absolutismus', 'Ständeversammlung', 'Konstitutionell'] },
-                { title: 'Wirtschafts- & Handelsordnung', active: laws?.economy, options: ['Merkantilismus', 'Freihandel', 'Protektionismus'] },
-                { title: 'Ständische Gesellschaft', active: laws?.society, options: ['Adelsprivilegien', 'Bürgerrechte', 'Zunftordnung'] },
-                { title: 'Militär- & Wehrverfassung', active: laws?.military, options: ['Berufsheer', 'Söldnerregimenter', 'Landeswehr'] }
+                { title: 'Fürstliche Macht', active: laws?.power, options: ['Absolutismus', 'Ständeversammlung', 'Konstitutionell'] },
+                { title: 'Wirtschaftsordnung', active: laws?.economy, options: ['Merkantilismus', 'Freihandel', 'Protektionismus'] },
+                { title: 'Gesellschaftsordnung', active: laws?.society, options: ['Adelsprivilegien', 'Bürgerrechte', 'Zunftordnung'] },
+                { title: 'Wehrverfassung', active: laws?.military, options: ['Berufsheer', 'Söldnerregimenter', 'Landeswehr'] }
               ].map(law => (
-                <div key={law.title} className="p-2.5 rounded imperial-card">
-                  <div className="font-royal font-semibold text-slate-200 mb-1.5 text-xs truncate">
+                <div key={law.title} className="px-3 py-2.5">
+                  <div className="text-[11px] font-medium text-[#c2b49a] mb-1.5 truncate">
                     {law.title}
                   </div>
-                  <div className="grid grid-cols-3 gap-1 font-sans-ui">
-                    {law.options.map(opt => (
-                      <span
-                        key={opt}
-                        title={opt}
-                        className={`py-1 px-1 text-center rounded text-[10px] font-medium border truncate ${
-                          opt === law.active
-                            ? 'bg-amber-500/20 border-amber-400 text-amber-300 font-bold shadow-sm'
-                            : 'bg-slate-900/60 border-slate-700/60 text-slate-500'
-                        }`}
-                      >
-                        {opt}
-                      </span>
-                    ))}
+                  <div className="grid grid-cols-3 gap-1">
+                    {law.options.map(opt => {
+                      const isActive = opt === law.active;
+                      return (
+                        <span
+                          key={opt}
+                          title={opt}
+                          className={`py-1 px-1 text-center rounded-[2px] text-[10px] border truncate cursor-default ${
+                            isActive
+                              ? 'bg-[#2a2318] border-[#c4a052] text-[#e8dec6] font-medium'
+                              : 'bg-[#0f0c0a] border-[#6e5932]/25 text-[#8a7d66]'
+                          }`}
+                        >
+                          {opt}
+                        </span>
+                      );
+                    })}
                   </div>
                 </div>
               ))}
@@ -191,150 +190,189 @@ export const LeftPanel: React.FC<LeftPanelProps> = React.memo(({
 
         {/* DYNASTY & COURT */}
         {activeTab === 'dynasty' && (
-          <div className="space-y-3">
-            <div className="p-3 rounded imperial-card border-amber-500/40">
-              <div className="flex items-center gap-3 mb-2.5 min-w-0">
-                <div className="w-12 h-14 rounded bg-slate-950 border border-amber-400/50 flex items-center justify-center text-amber-300 font-royal font-bold text-2xl shadow-inner shrink-0">
-                  <Crown size={24} />
-                </div>
-                <div className="min-w-0">
-                  <h3 className="font-royal font-bold text-amber-300 text-sm md:text-base leading-tight truncate">
-                    {ruler?.name ?? 'Unbekannter Regent'}
-                  </h3>
-                  <div className="text-[11px] text-slate-300 font-parchment italic mt-0.5 truncate">
-                    Haus {ruler?.dynasty ?? '—'} · {ruler?.age ?? '—'} Jahre
-                  </div>
-                  <div className="text-[10px] text-emerald-400 font-mono font-bold mt-1">
-                    Dynastische Legitimität: {ruler?.legitimacy ?? 0}%
-                  </div>
-                </div>
-              </div>
-
-              <div className="text-[11px] text-slate-300 pt-2 border-t border-amber-500/20 font-sans-ui">
-                <span className="font-bold text-amber-200 font-royal text-[10px] uppercase block mb-1">
-                  Eigenschaften:
-                </span>
-                {rulerTraits.length > 0 ? (
-                  <div className="flex flex-wrap gap-1">
-                    {rulerTraits.map(t => (
-                      <span
-                        key={t}
-                        className="px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-300 border border-amber-500/30 text-[10px] font-semibold"
-                      >
-                        {t}
-                      </span>
-                    ))}
-                  </div>
+          <div>
+            <div className="px-3 py-3 flex items-center gap-3 border-b border-[#6e5932]/30">
+              <div className="w-10 h-10 rounded-[2px] bg-[#0f0c0a] border border-[#6e5932]/60 flex items-center justify-center text-[#c4a052] shrink-0 overflow-hidden">
+                {playerNation.flag ? (
+                  <img
+                    src={playerNation.flag}
+                    alt={`Flagge von ${playerNation.name}`}
+                    onError={e => {
+                      e.currentTarget.style.display = 'none';
+                    }}
+                    className="w-full h-full object-cover"
+                  />
                 ) : (
-                  <span className="text-[10px] text-slate-400 italic">
-                    Keine besonderen Eigenschaften verzeichnet.
-                  </span>
+                  <Crown size={18} />
                 )}
+              </div>
+              <div className="min-w-0">
+                <h3 className="font-royal font-semibold text-[#e8dec6] text-[14px] leading-tight truncate">
+                  {ruler?.name ?? 'Unbekannter Regent'}
+                </h3>
+                <div className="text-[10px] text-[#8a7d66] mt-0.5 truncate">
+                  Haus {ruler?.dynasty ?? '—'}
+                </div>
               </div>
             </div>
 
-            <div className="p-3 rounded imperial-card space-y-2">
-              <span className="font-royal font-bold text-slate-200 block text-xs">
-                Thronfolge & Dynastische Verbindungen:
+            <div className="grid grid-cols-2 divide-x divide-[#6e5932]/30 border-b border-[#6e5932]/30 bg-[#0f0c0a]">
+              <div className="px-3 py-2 flex items-center justify-between gap-2">
+                <span className="text-[9px] uppercase tracking-[0.06em] text-[#8a7d66]">Alter</span>
+                <span className="text-[11px] font-medium text-[#e8dec6] tabular-nums">
+                  {ruler?.age ?? '—'}
+                </span>
+              </div>
+              <div className="px-3 py-2 flex items-center justify-between gap-2">
+                <span className="text-[9px] uppercase tracking-[0.06em] text-[#8a7d66]">Legitimität</span>
+                <span
+                  className={`text-[11px] font-medium tabular-nums ${
+                    legitimacy >= 75 ? 'text-[#6ea36a]' : 'text-[#c9a456]'
+                  }`}
+                >
+                  {legitimacy}%
+                </span>
+              </div>
+            </div>
+
+            <div className="px-3 py-2.5 border-b border-[#6e5932]/30">
+              <span className="text-[9px] uppercase tracking-[0.08em] text-[#8a7d66] block mb-1.5">
+                Eigenschaften
               </span>
-              <div className="p-2.5 rounded bg-slate-950/70 border border-amber-500/20 flex items-center justify-between gap-2">
+              {rulerTraits.length > 0 ? (
+                <div className="flex flex-wrap gap-1">
+                  {rulerTraits.map(t => (
+                    <span
+                      key={t}
+                      className="px-1.5 py-0.5 rounded-[2px] bg-[#191512] text-[#c2b49a] border border-[#6e5932]/40 text-[10px]"
+                    >
+                      {t}
+                    </span>
+                  ))}
+                </div>
+              ) : (
+                <span className="text-[10px] text-[#8a7d66]">Keine verzeichnet.</span>
+              )}
+            </div>
+
+            <div className="px-3 py-2.5">
+              <span className="text-[9px] uppercase tracking-[0.08em] text-[#8a7d66] block mb-1.5">
+                Thronfolge
+              </span>
+              <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
-                  <div className="font-royal font-bold text-slate-100 text-xs truncate">
-                    {ruler?.dynasty ? `Thronfolger des Hauses ${ruler.dynasty}` : 'Kein bestätigter Thronfolger'}
+                  <div className="text-[11px] font-medium text-[#e8dec6] truncate">
+                    {ruler?.dynasty ? `Thronfolger (${ruler.dynasty})` : 'Kein Thronfolger'}
                   </div>
-                  <div className="text-[10px] text-slate-400 font-parchment italic truncate">
-                    {ruler?.name
-                      ? `Nachfolge unter Regentschaft von ${ruler.name}`
-                      : 'Erbfolge derzeit ungeklärt'}
+                  <div className="text-[10px] text-[#8a7d66] truncate">
+                    {ruler?.name ? `Unter ${ruler.name}` : 'Erbfolge ungeklärt'}
                   </div>
                 </div>
                 <button
                   type="button"
                   disabled
                   title="Derzeit nicht verfügbar"
-                  className="px-2.5 py-1 rounded imperial-btn text-[10px] font-bold shrink-0 opacity-60 cursor-not-allowed"
+                  className="px-2 py-1 rounded-[2px] bg-[#191512] border border-[#6e5932]/35 text-[#8a7d66] text-[10px] shrink-0 opacity-60 cursor-not-allowed"
                 >
                   Heirat anbahnen
                 </button>
               </div>
-
-              <p className="text-[11px] text-slate-400 font-parchment italic leading-relaxed">
-                Dynastische Hochzeiten mit befreundeten Fürstenhäusern sichern dauerhafte Schutzbündnisse und diplomatischen Rückhalt in Reichstagen.
-              </p>
             </div>
           </div>
         )}
 
         {/* DIPLOMACY */}
         {activeTab === 'diplomacy' && (
-          <div className="space-y-2.5">
-            <span className="text-[10px] text-slate-400 font-royal font-bold uppercase tracking-wider block">
-              Europäische Fürstenhöfe
-            </span>
+          <div>
+            <div className="px-3 py-1.5 bg-[#0f0c0a] border-b border-[#6e5932]/35 grid grid-cols-[1fr_auto_auto] gap-2 text-[9px] uppercase tracking-[0.08em] text-[#8a7d66]">
+              <span>Reich</span>
+              <span className="text-right">Prov.</span>
+              <span className="w-[74px] text-right">Aktion</span>
+            </div>
 
             {otherNations.length === 0 ? (
-              <div className="p-3 rounded imperial-card text-center text-[11px] text-slate-400 font-parchment italic">
+              <div className="px-3 py-6 text-center text-[11px] text-[#8a7d66]">
                 Keine weiteren Fürstenhöfe verfügbar.
               </div>
             ) : (
-              otherNations.map(n => (
-                <div key={n.tag} className="p-2.5 rounded imperial-card flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <img
-                      src={n.flag || FLAG_FALLBACK_SRC}
-                      alt={`Flagge von ${n.name}`}
-                      onError={e => {
-                        if (e.currentTarget.src !== FLAG_FALLBACK_SRC) {
-                          e.currentTarget.src = FLAG_FALLBACK_SRC;
-                        }
-                      }}
-                      className="w-6 h-4 object-cover rounded shadow border border-amber-500/30 shrink-0"
-                    />
-                    <div className="min-w-0">
-                      <div className="font-royal font-bold text-slate-100 text-xs truncate">{n.name}</div>
-                      <div className="text-[10px] text-slate-400 font-sans-ui truncate">
-                        {n.provincesCount} Provinzen · {n.government}
+              <div className="divide-y divide-[#6e5932]/25">
+                {otherNations.map(n => (
+                  <div
+                    key={n.tag}
+                    className="px-row px-3 py-2 grid grid-cols-[1fr_auto_auto] items-center gap-2 hover:bg-[#1f1a15] transition-colors"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <img
+                        src={n.flag || FLAG_FALLBACK_SRC}
+                        alt={`Flagge von ${n.name}`}
+                        onError={e => {
+                          if (e.currentTarget.src !== FLAG_FALLBACK_SRC) {
+                            e.currentTarget.src = FLAG_FALLBACK_SRC;
+                          }
+                        }}
+                        className="w-5 h-3.5 object-cover rounded-[1px] border border-[#6e5932]/50 shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-medium text-[#e8dec6] truncate leading-tight">
+                          {n.name}
+                        </div>
+                        <div className="text-[10px] text-[#8a7d66] truncate leading-tight">
+                          {n.ruler?.name ?? n.government}
+                        </div>
                       </div>
                     </div>
-                  </div>
 
-                  <button
-                    type="button"
-                    disabled
-                    title="Derzeit nicht verfügbar"
-                    className="px-2 py-1 rounded imperial-btn text-[10px] font-bold shrink-0 opacity-60 cursor-not-allowed"
-                  >
-                    Gesandtschaft
-                  </button>
-                </div>
-              ))
+                    <span className="text-[11px] text-[#c2b49a] tabular-nums text-right">
+                      {n.provincesCount}
+                    </span>
+
+                    <button
+                      type="button"
+                      disabled
+                      title="Derzeit nicht verfügbar"
+                      className="w-[74px] py-0.5 px-1.5 rounded-[2px] bg-[#191512] border border-[#6e5932]/30 text-[#8a7d66] text-[9px] uppercase tracking-[0.04em] text-center opacity-60 cursor-not-allowed shrink-0"
+                    >
+                      Gesandter
+                    </button>
+                  </div>
+                ))}
+              </div>
             )}
           </div>
         )}
 
         {/* MISSIONS */}
         {activeTab === 'missions' && (
-          <div className="space-y-2.5">
-            <span className="text-[10px] text-slate-400 font-royal font-bold uppercase tracking-wider block">
-              Historische Reichsmissionen
-            </span>
+          <div>
+            <div className="px-3 py-1.5 bg-[#0f0c0a] border-b border-[#6e5932]/35 flex items-center justify-between text-[9px] uppercase tracking-[0.08em] text-[#8a7d66]">
+              <span>Reichsmission</span>
+              <span>Fortschritt</span>
+            </div>
 
-            {MISSIONS.map(m => (
-              <div key={m.title} className="p-3 rounded imperial-card space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="font-royal font-bold text-amber-300 text-xs truncate min-w-0">{m.title}</div>
-                  <span className="font-mono text-xs font-bold text-emerald-400 shrink-0">{m.progress}%</span>
+            <div className="divide-y divide-[#6e5932]/25">
+              {MISSIONS.map(m => (
+                <div key={m.title} className="px-3 py-2.5 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium text-[#e8dec6] truncate min-w-0">
+                      {m.title}
+                    </span>
+                    <span className="text-[11px] font-medium text-[#c4a052] tabular-nums shrink-0">
+                      {m.progress}%
+                    </span>
+                  </div>
+                  <div className="text-[10px] text-[#8a7d66] leading-snug">{m.desc}</div>
+                  <div className="text-[10px] text-[#c2b49a]">
+                    Ertrag: <span className="text-[#6ea36a]">{m.reward}</span>
+                  </div>
+                  <div className="px-bar w-full h-1 bg-[#0f0c0a] border border-[#6e5932]/30 rounded-none overflow-hidden">
+                    <div
+                      className="h-full bg-[#c4a052]"
+                      style={{ width: `${m.progress}%` }}
+                    />
+                  </div>
                 </div>
-                <p className="text-[11px] text-slate-300 font-sans-ui leading-relaxed">{m.desc}</p>
-                <div className="text-[10px] text-amber-400 font-semibold font-royal">Belohnung: {m.reward}</div>
-                <div className="w-full bg-slate-950 h-1.5 rounded-full overflow-hidden border border-amber-500/30">
-                  <div
-                    className="bg-gradient-to-r from-amber-500 to-amber-300 h-full"
-                    style={{ width: `${m.progress}%` }}
-                  />
-                </div>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
         )}
       </div>

@@ -1,6 +1,18 @@
 import React, { useState, useEffect } from 'react';
 import { Nation, DateState, MapMode, User } from '../types';
-import { Play, Pause, Save, Volume2, VolumeX, Shield, Landmark, Users as UsersIcon, Award, Crown, User as UserIcon } from 'lucide-react';
+import {
+  Play,
+  Pause,
+  Save,
+  Volume2,
+  VolumeX,
+  Landmark,
+  Users as UsersIcon,
+  Award,
+  Crown,
+  User as UserIcon,
+  MapPin
+} from 'lucide-react';
 
 interface TopBarProps {
   playerNation: Nation | null;
@@ -18,9 +30,9 @@ interface TopBarProps {
   audioControl?: React.ReactNode;
 }
 
-const MONTH_NAMES = [
-  'JANUAR', 'FEBRUAR', 'MÄRZ', 'APRIL', 'MAI', 'JUNI',
-  'JULI', 'AUGUST', 'SEPTEMBER', 'OKTOBER', 'NOVEMBER', 'DEZEMBER'
+const MONTH_SHORT = [
+  'Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun',
+  'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'
 ];
 
 const MAP_MODES: { id: MapMode; name: string; icon: React.ReactNode }[] = [
@@ -28,7 +40,7 @@ const MAP_MODES: { id: MapMode; name: string; icon: React.ReactNode }[] = [
     id: 'political',
     name: 'Politisch',
     icon: (
-      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
         <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
       </svg>
     )
@@ -37,7 +49,7 @@ const MAP_MODES: { id: MapMode; name: string; icon: React.ReactNode }[] = [
     id: 'terrain',
     name: 'Terrain',
     icon: (
-      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
         <path d="m8 3 4 8 5-5 5 15H2L8 3z" />
       </svg>
     )
@@ -46,7 +58,7 @@ const MAP_MODES: { id: MapMode; name: string; icon: React.ReactNode }[] = [
     id: 'economy',
     name: 'Handel',
     icon: (
-      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
         <circle cx="12" cy="12" r="8" />
         <path d="M12 8v8M9.5 10h5a1.5 1.5 0 0 1 0 3h-5a1.5 1.5 0 0 0 0 3h5" />
       </svg>
@@ -56,7 +68,7 @@ const MAP_MODES: { id: MapMode; name: string; icon: React.ReactNode }[] = [
     id: 'military',
     name: 'Militär',
     icon: (
-      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
         <path d="m14.5 17.5 5 5M4 4l16 16M19.5 4.5l-5 5M4 20l16-16" />
       </svg>
     )
@@ -65,7 +77,7 @@ const MAP_MODES: { id: MapMode; name: string; icon: React.ReactNode }[] = [
     id: 'diplomacy',
     name: 'Diplomatie',
     icon: (
-      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
         <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
         <polyline points="14 2 14 8 20 8" />
         <line x1="16" y1="13" x2="8" y2="13" />
@@ -77,7 +89,7 @@ const MAP_MODES: { id: MapMode; name: string; icon: React.ReactNode }[] = [
     id: 'infrastructure',
     name: 'Infrastruktur',
     icon: (
-      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
         <circle cx="12" cy="5" r="3" />
         <line x1="12" y1="22" x2="12" y2="8" />
         <path d="M5 12H2a10 10 0 0 0 20 0h-3" />
@@ -125,14 +137,14 @@ export const TopBar: React.FC<TopBarProps> = ({
       audio.volume = 0.35;
       audio.play().then(() => {
         setIsMuted(false);
-      }).catch(e => {
+      }).catch((e) => {
         console.warn('Audio playback prevented or missing:', e.message);
         setIsMuted(true);
       });
       setAudioElement(audio);
     } else {
       if (isMuted) {
-        audioElement.play().catch(e => console.warn(e));
+        audioElement.play().catch((e) => console.warn(e));
         setIsMuted(false);
       } else {
         audioElement.pause();
@@ -154,261 +166,272 @@ export const TopBar: React.FC<TopBarProps> = ({
   const balance = Math.round(playerNation?.balance ?? 42);
   const prestige = playerNation?.prestige ?? 350;
   const nationName = playerNation?.name || 'Königreich';
-  const rulerName = playerNation?.ruler?.name || 'Souverän von Gottes Gnaden';
-  const government = playerNation?.government || 'Absolute Monarchie';
+  const rulerName = playerNation?.ruler?.name || 'Souverän';
+
+  const stabilityColorClass =
+    stability >= 60
+      ? 'text-[#6ea36a]'
+      : stability >= 35
+        ? 'text-[#c4a052]'
+        : 'text-[#c4544a]';
+
+  const stabilityDotClass =
+    stability >= 60
+      ? 'bg-[#6ea36a]'
+      : stability >= 35
+        ? 'bg-[#c4a052]'
+        : 'bg-[#c4544a]';
 
   const safeDay = date?.day ?? 1;
   const safeMonth = date?.month ?? 1;
   const safeYear = date?.year ?? 1618;
-  const monthLabel = MONTH_NAMES[Math.min(11, Math.max(0, safeMonth - 1))];
+  const monthLabel = MONTH_SHORT[Math.min(11, Math.max(0, safeMonth - 1))];
   const dayProgressScale = Math.max(0, Math.min(1, safeDay / 30));
+
+  const isLockedToNation = Boolean(currentUser && currentUser.role !== 'admin');
 
   return (
     <>
-      {/* 1. Unified Top Imperial Command Bar (Victoria 3 Architectural Gilded Ribbon) */}
-      <header className="fixed top-0 left-0 right-0 h-12 z-40 imperial-ribbon flex items-center justify-between gap-2 px-2.5 md:px-4 xl:px-5 select-none pointer-events-auto">
-        {/* Left Anchor: Shield-Framed Coat of Arms & Ruler Plate */}
-        <div className="flex items-center gap-2 xl:gap-3 min-w-0 shrink">
-          <button
-            type="button"
-            onClick={() => {
-              if (currentUser && currentUser.role !== 'admin') {
-                alert(`Als Herrscher bist du an die Nation "${nationName}" gebunden.`);
-                return;
-              }
-              onOpenNationSelect();
-            }}
-            className="relative z-10 flex items-center gap-2 px-2.5 py-1 -mb-2.5 rounded-b-md bg-gradient-to-b from-[#182338] to-[#0c1220] border-x border-b border-[#9a7b2c] shadow-2xl transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-amber-400/70 group min-w-0"
-            title={currentUser && currentUser.role !== 'admin' ? `Souverän: ${nationName}` : 'Nation wechseln / Reichschronik'}
-            aria-label={currentUser && currentUser.role !== 'admin' ? `Souverän: ${nationName}` : 'Nation wechseln oder Reichschronik öffnen'}
+      {/* Continuous flat 40px matte top strip */}
+      <header className="px-ribbon fixed top-0 left-0 right-0 h-10 z-40 bg-[#14110f] border-b border-[#4a3c24] flex items-center justify-between gap-2 px-2 sm:px-3 select-none pointer-events-auto">
+        {/* Left: Nation Crest + Cinzel Nation Name + Subtle Ruler Subtitle */}
+        <button
+          type="button"
+          onClick={() => {
+            if (isLockedToNation) return;
+            onOpenNationSelect();
+          }}
+          className={`flex items-center gap-2 min-w-0 shrink h-full pr-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c4a052] ${
+            isLockedToNation ? 'cursor-default' : 'cursor-pointer hover:bg-[#191512]'
+          }`}
+          title={isLockedToNation ? `${nationName} — ${rulerName}` : 'Nation wechseln / Reichschronik'}
+          aria-label={isLockedToNation ? `Nation: ${nationName}` : 'Nation wechseln oder Reichschronik öffnen'}
+        >
+          <div className="w-7 h-7 rounded-[2px] overflow-hidden border border-[#6e5932] bg-[#0f0c0a] shrink-0 flex items-center justify-center">
+            {playerNation?.flag && !flagError ? (
+              <img
+                src={playerNation.flag}
+                alt={nationName}
+                className="w-full h-full object-cover"
+                onError={() => setFlagError(true)}
+              />
+            ) : (
+              <Crown size={14} className="text-[#c4a052]" aria-hidden="true" />
+            )}
+          </div>
+
+          <div className="flex items-baseline gap-2 min-w-0">
+            <span className="font-royal text-[13px] font-semibold tracking-wide text-[#e8dec6] truncate max-w-[120px] sm:max-w-[165px] xl:max-w-[210px]">
+              {nationName}
+            </span>
+            <span className="hidden lg:inline font-sans-ui text-[11px] text-[#8a7d66] truncate max-w-[130px] xl:max-w-[180px]">
+              {rulerName}
+            </span>
+          </div>
+        </button>
+
+        {/* Center: Unboxed Inline State Metrics separated only by .px-vseam */}
+        <div className="flex items-center gap-2.5 sm:gap-3 shrink-0 font-sans-ui tabular-nums">
+          {/* Treasury */}
+          <div
+            className="flex items-center gap-1.5 whitespace-nowrap"
+            title="Staatsschatz & monatliche Bilanz"
           >
-            {/* Ornate Coat of Arms Shield Container */}
-            <div className="relative w-8 h-8 rounded-sm overflow-hidden border border-[#d4af37] shadow-md shrink-0 bg-[#080d16]">
-              {playerNation?.flag && !flagError ? (
-                <img
-                  src={playerNation.flag}
-                  alt={nationName}
-                  className="w-full h-full object-cover group-hover:scale-105 transition-transform"
-                  onError={() => setFlagError(true)}
-                />
-              ) : (
-                <div className="w-full h-full flex items-center justify-center text-amber-400">
-                  <Crown size={16} aria-hidden="true" />
-                </div>
-              )}
-              <div className="absolute inset-0 pointer-events-none ring-1 ring-inset ring-amber-400/40" />
-            </div>
-
-            <div className="flex flex-col text-left leading-tight pr-0.5 min-w-0">
-              <span className="font-royal font-bold text-amber-200 text-xs xl:text-sm tracking-wider flex items-center gap-1 group-hover:text-amber-100 min-w-0">
-                <span className="truncate max-w-[100px] sm:max-w-[130px] lg:max-w-[155px] xl:max-w-[200px]">
-                  {nationName}
-                </span>
-                <Crown size={12} className="text-amber-400 shrink-0" aria-hidden="true" />
-              </span>
-              <span className="text-[10px] text-slate-300 font-parchment italic truncate max-w-[115px] sm:max-w-[140px] lg:max-w-[160px] xl:max-w-[200px]">
-                {rulerName}
-              </span>
-            </div>
-          </button>
-
-          {/* Legitimacy & Government Metallic Pills */}
-          <div className="hidden lg:flex items-center gap-1.5 xl:gap-2 text-xs min-w-0 shrink">
-            <div
-              className="flex items-center gap-1.5 px-2 py-1 rounded bg-[#0a101a] border border-[#252f45] text-emerald-400 font-mono text-[11px] shadow-inner shrink-0 whitespace-nowrap"
-              title="Reichsstabilität & Innere Ordnung"
-            >
-              <Shield size={12} className="text-emerald-400 shrink-0" aria-hidden="true" />
-              <span className="tabular-nums font-semibold">{stability}%</span>
-            </div>
+            <Landmark size={13} className="text-[#b8964e] shrink-0" aria-hidden="true" />
+            <span className="text-[12px] font-semibold text-[#e8dec6]">
+              ₳ {treasury.toLocaleString('de-DE')}
+            </span>
             <span
-              className="hidden xl:inline-block px-2.5 py-1 rounded bg-[#0a101a] border border-[#252f45] text-slate-300 text-[10px] font-royal uppercase tracking-widest shadow-inner truncate max-w-[160px] whitespace-nowrap"
-              title={`Regierungsform: ${government}`}
+              className={`text-[11px] font-medium ${
+                balance >= 0 ? 'text-[#6ea36a]' : 'text-[#c4544a]'
+              }`}
             >
-              {government}
+              {balance >= 0 ? '+' : ''}{balance.toLocaleString('de-DE')}
+            </span>
+          </div>
+
+          <div className="px-vseam hidden sm:block h-4 w-px bg-[#332a1d] shrink-0" aria-hidden="true" />
+
+          {/* Population */}
+          <div
+            className="hidden sm:flex items-center gap-1.5 whitespace-nowrap"
+            title="Bevölkerung"
+          >
+            <UsersIcon size={13} className="text-[#8a7d66] shrink-0" aria-hidden="true" />
+            <span className="text-[12px] font-medium text-[#c2b49a]">
+              {populationFormatted}
+            </span>
+          </div>
+
+          <div className="px-vseam hidden md:block h-4 w-px bg-[#332a1d] shrink-0" aria-hidden="true" />
+
+          {/* Stability */}
+          <div
+            className="hidden md:flex items-center gap-1.5 whitespace-nowrap"
+            title="Innere Stabilität"
+          >
+            <span className={`w-1.5 h-1.5 rounded-[1px] shrink-0 ${stabilityDotClass}`} aria-hidden="true" />
+            <span className={`text-[12px] font-medium ${stabilityColorClass}`}>
+              {stability}%
+            </span>
+          </div>
+
+          <div className="px-vseam hidden lg:block h-4 w-px bg-[#332a1d] shrink-0" aria-hidden="true" />
+
+          {/* Prestige (no hardcoded rank) */}
+          <div
+            className="hidden lg:flex items-center gap-1.5 whitespace-nowrap"
+            title="Prestige"
+          >
+            <Award size={13} className="text-[#b8964e] shrink-0" aria-hidden="true" />
+            <span className="text-[12px] font-medium text-[#e8dec6]">
+              {prestige.toLocaleString('de-DE')}
+            </span>
+          </div>
+
+          <div className="px-vseam hidden xl:block h-4 w-px bg-[#332a1d] shrink-0" aria-hidden="true" />
+
+          {/* Provinces Count */}
+          <div
+            className="hidden xl:flex items-center gap-1.5 whitespace-nowrap"
+            title="Provinzen"
+          >
+            <MapPin size={13} className="text-[#8a7d66] shrink-0" aria-hidden="true" />
+            <span className="text-[12px] font-medium text-[#c2b49a]">
+              {provincesCount}
             </span>
           </div>
         </div>
 
-        {/* Center Cluster: Core State Ledger (Recessed Slots with Brass Dividers) */}
-        <div className="flex items-center gap-1.5 md:gap-2 xl:gap-3 shrink-0">
-          {/* Treasury Slot */}
-          <div
-            className="imperial-recessed-slot flex items-center gap-1.5 xl:gap-2 px-2 xl:px-3 py-1 rounded whitespace-nowrap"
-            title="Kaiserlicher Staatsschatz (Goldtaler) & Monatliche Bilanz"
-          >
-            <Landmark size={14} className="text-amber-400 shrink-0" aria-hidden="true" />
-            <div className="flex flex-col leading-none text-left">
-              <span className="font-sans-ui tabular-nums font-bold text-amber-200 text-xs xl:text-sm">
-                {treasury.toLocaleString('de-DE')} ₳
-              </span>
-              <span className={`text-[9px] tabular-nums font-semibold mt-0.5 ${balance >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                {balance >= 0 ? '+' : ''}{balance.toLocaleString('de-DE')}/M
-              </span>
-            </div>
-          </div>
-
-          <div className="brass-divider hidden sm:block shrink-0" />
-
-          {/* Population Slot */}
-          <div
-            className="imperial-recessed-slot hidden sm:flex items-center gap-1.5 xl:gap-2 px-2 xl:px-3 py-1 rounded whitespace-nowrap"
-            title="Reichsbevölkerung & Provinzenanzahl"
-          >
-            <UsersIcon size={14} className="text-sky-400 shrink-0" aria-hidden="true" />
-            <div className="flex flex-col leading-none text-left">
-              <span className="font-sans-ui tabular-nums font-bold text-slate-100 text-xs xl:text-sm">
-                {populationFormatted}
-              </span>
-              <span className="text-[9px] tabular-nums text-slate-400 font-sans-ui mt-0.5">
-                {provincesCount} Prov.
-              </span>
-            </div>
-          </div>
-
-          <div className="brass-divider hidden md:block shrink-0" />
-
-          {/* Prestige / Rank Slot */}
-          <div
-            className="imperial-recessed-slot hidden md:flex items-center gap-1.5 xl:gap-2 px-2 xl:px-3 py-1 rounded whitespace-nowrap"
-            title="Europäischer Großmacht-Rang & Dynastisches Ansehen"
-          >
-            <Award size={14} className="text-amber-400 shrink-0" aria-hidden="true" />
-            <div className="flex flex-col leading-none text-left">
-              <span className="font-sans-ui tabular-nums font-bold text-amber-200 text-xs xl:text-sm">
-                #4 • {prestige.toLocaleString('de-DE')}
-              </span>
-              <span className="text-[9px] text-amber-300/80 font-royal tracking-wider mt-0.5">
-                Großmacht
-              </span>
-            </div>
-          </div>
-        </div>
-
-        {/* Right Anchor: Chronometer, Speed Controls & Actions */}
-        <div className="flex items-center gap-1.5 xl:gap-2 shrink-0">
-          {/* Chronometer Date Plate with Day Progress Bar */}
-          <div
-            className="relative overflow-hidden flex flex-col justify-center px-2 xl:px-3 py-1 rounded bg-[#090e18] border border-[#9a7b2c]/60 shadow-inner whitespace-nowrap"
-            title="Aktuelles Reichsdatum"
-          >
-            <span className="font-royal tabular-nums font-bold text-amber-200 text-[11px] xl:text-xs tracking-wider">
+        {/* Right: Fused Chronometer Block + Utility Icons */}
+        <div className="flex items-center gap-2 shrink-0">
+          {/* Single Fused Chronometer Block */}
+          <div className="relative overflow-hidden flex items-center h-7 bg-[#0f0c0a] border border-[#4a3c24] rounded-[2px] shrink-0">
+            <span
+              className="font-sans-ui tabular-nums text-[12px] font-medium text-[#e8dec6] px-2.5 whitespace-nowrap"
+              title="Aktuelles Datum"
+            >
               {String(safeDay).padStart(2, '0')}. {monthLabel} {safeYear}
             </span>
-            <div
-              className="absolute bottom-0 left-0 right-0 h-0.5 bg-gradient-to-r from-amber-500 to-amber-300 origin-left transition-transform duration-150"
-              style={{ transform: `scaleX(${dayProgressScale})` }}
-            />
-          </div>
 
-          {/* Mechanical Speed Pips */}
-          <div className="flex items-center rounded bg-[#090e18] border border-[#9a7b2c]/40 overflow-hidden shadow-inner p-0.5 shrink-0">
+            <div className="px-vseam h-4 w-px bg-[#332a1d] shrink-0" aria-hidden="true" />
+
             <button
               type="button"
               onClick={onTogglePause}
-              className={`p-1.5 rounded-sm transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-amber-400/70 ${
+              className={`w-7 h-full flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[#c4a052] ${
                 isPaused
-                  ? 'bg-amber-500 text-slate-950 font-bold'
-                  : 'text-amber-300 hover:bg-[#1a2336]'
+                  ? 'bg-[#2a2115] text-[#c4a052]'
+                  : 'text-[#c2b49a] hover:bg-[#191512] hover:text-[#e8dec6]'
               }`}
               title={isPaused ? 'Fortsetzen (Leertaste)' : 'Pause (Leertaste)'}
               aria-label={isPaused ? 'Spiel fortsetzen' : 'Spiel pausieren'}
               aria-pressed={isPaused}
             >
-              {isPaused ? <Play size={12} className="fill-current" aria-hidden="true" /> : <Pause size={12} className="fill-current" aria-hidden="true" />}
+              {isPaused ? (
+                <Play size={11} className="fill-current" aria-hidden="true" />
+              ) : (
+                <Pause size={11} className="fill-current" aria-hidden="true" />
+              )}
             </button>
-            {[1, 2, 3, 4].map((s) => (
-              <button
-                type="button"
-                key={s}
-                onClick={() => onSetSpeed(s)}
-                className={`px-1.5 xl:px-2 py-1 text-[11px] font-sans-ui tabular-nums font-bold rounded-sm transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-amber-400/70 ${
-                  speed === s && !isPaused
-                    ? 'bg-gradient-to-b from-[#f3d576] to-[#d4af37] text-slate-950 shadow'
-                    : 'text-slate-300 hover:text-amber-200 hover:bg-[#161f30]'
-                }`}
-                title={`Tempo ${s}x`}
-                aria-label={`Tempo ${s}x`}
-                aria-pressed={speed === s && !isPaused}
-              >
-                {s}x
-              </button>
-            ))}
+
+            <div className="flex items-center h-full border-l border-[#332a1d]">
+              {[1, 2, 3, 4].map((s) => {
+                const active = speed === s && !isPaused;
+                return (
+                  <button
+                    type="button"
+                    key={s}
+                    onClick={() => onSetSpeed(s)}
+                    className={`w-6 h-full flex items-center justify-center font-sans-ui tabular-nums text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[#c4a052] ${
+                      active
+                        ? 'bg-[#261f15] text-[#e8dec6] shadow-[inset_0_2px_0_#c4a052]'
+                        : 'text-[#8a7d66] hover:bg-[#191512] hover:text-[#c2b49a]'
+                    }`}
+                    title={`Tempo ${s}x`}
+                    aria-label={`Tempo ${s}x`}
+                    aria-pressed={active}
+                  >
+                    {s}x
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Flat 2px bottom day progress line */}
+            <div
+              className="absolute bottom-0 left-0 right-0 h-[2px] bg-[#b8964e] origin-left transition-transform duration-150 pointer-events-none"
+              style={{ transform: `scaleX(${dayProgressScale})` }}
+              aria-hidden="true"
+            />
           </div>
 
-          {/* User Account / Admin Badge */}
-          <button
-            type="button"
-            onClick={onOpenAuth}
-            className={`flex items-center gap-1.5 px-2 xl:px-2.5 py-1 rounded text-xs font-royal transition border shadow whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-amber-400/70 ${
-              currentUser?.role === 'admin'
-                ? 'bg-gradient-to-r from-amber-600/30 to-amber-500/20 text-amber-300 border-amber-400/60 hover:border-amber-300'
-                : currentUser
-                ? 'bg-gradient-to-r from-blue-600/30 to-blue-500/20 text-blue-200 border-blue-400/60 hover:border-blue-300'
-                : 'bg-amber-500/15 text-amber-200 border-amber-400/60 hover:bg-amber-500/25 hover:border-amber-300'
-            }`}
-            title={currentUser ? `Angemeldet als ${currentUser.username} (${currentUser.role})` : 'Herrscher anmelden'}
-            aria-label={currentUser ? `Konto: ${currentUser.username}` : 'Herrscher anmelden'}
-          >
-            {currentUser?.role === 'admin' ? (
-              <>
-                <Crown size={13} className="text-amber-400 shrink-0" aria-hidden="true" />
-                <span className="font-bold text-[11px] truncate max-w-[90px] xl:max-w-[140px]">
-                  <span className="hidden xl:inline">Admin: </span>
-                  {currentUser.username}
-                </span>
-              </>
-            ) : currentUser ? (
-              <>
-                <UserIcon size={13} className="text-blue-400 shrink-0" aria-hidden="true" />
-                <span className="font-semibold text-[11px] truncate max-w-[85px] xl:max-w-[120px]">{currentUser.username}</span>
-              </>
-            ) : (
-              <>
-                <UserIcon size={13} className="text-amber-400 shrink-0" aria-hidden="true" />
-                <span className="font-bold text-[11px] hidden sm:inline">Anmelden</span>
-              </>
-            )}
-          </button>
-
-          {/* Save / Load Button */}
-          <button
-            type="button"
-            onClick={onOpenSaveLoad}
-            className="p-1.5 rounded bg-[#0a101a] hover:bg-[#162032] text-amber-300 border border-[#9a7b2c]/50 hover:border-amber-400 transition shadow shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-amber-400/70"
-            title="Reichschronik speichern oder laden"
-            aria-label="Reichschronik speichern oder laden"
-          >
-            <Save size={13} aria-hidden="true" />
-          </button>
-
-          {/* Audio Control Slot (Wave 2 popover) or Fallback Legacy Toggle */}
-          {audioControl ? (
-            <div className="shrink-0 flex items-center">{audioControl}</div>
-          ) : (
+          {/* Utility Icon Buttons separated by .px-vseam */}
+          <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
-              onClick={toggleAudio}
-              className="p-1.5 rounded bg-[#0a101a] hover:bg-[#162032] text-slate-300 hover:text-amber-300 border border-[#252f45] hover:border-[#9a7b2c]/50 transition shadow shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-amber-400/70"
-              title={isMuted ? 'Hofmusik aktivieren' : 'Hofmusik stummschalten'}
-              aria-label={isMuted ? 'Hofmusik aktivieren' : 'Hofmusik stummschalten'}
-              aria-pressed={!isMuted}
+              onClick={onOpenSaveLoad}
+              className="w-7 h-7 rounded-[2px] bg-[#191512] border border-[#4a3c24] text-[#c2b49a] hover:bg-[#201b17] hover:border-[#6e5932] hover:text-[#e8dec6] flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c4a052]"
+              title="Speichern / Laden"
+              aria-label="Speichern oder laden"
             >
-              {isMuted ? <VolumeX size={13} aria-hidden="true" /> : <Volume2 size={13} className="text-amber-400" aria-hidden="true" />}
+              <Save size={13} aria-hidden="true" />
             </button>
-          )}
+
+            <div className="px-vseam h-4 w-px bg-[#332a1d] shrink-0" aria-hidden="true" />
+
+            {audioControl ? (
+              <div className="shrink-0 flex items-center">{audioControl}</div>
+            ) : (
+              <button
+                type="button"
+                onClick={toggleAudio}
+                className={`w-7 h-7 rounded-[2px] bg-[#191512] border border-[#4a3c24] hover:bg-[#201b17] hover:border-[#6e5932] flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c4a052] ${
+                  isMuted ? 'text-[#8a7d66] hover:text-[#c2b49a]' : 'text-[#c4a052]'
+                }`}
+                title={isMuted ? 'Musik aktivieren' : 'Musik stummschalten'}
+                aria-label={isMuted ? 'Musik aktivieren' : 'Musik stummschalten'}
+                aria-pressed={!isMuted}
+              >
+                {isMuted ? (
+                  <VolumeX size={13} aria-hidden="true" />
+                ) : (
+                  <Volume2 size={13} aria-hidden="true" />
+                )}
+              </button>
+            )}
+
+            <div className="px-vseam h-4 w-px bg-[#332a1d] shrink-0" aria-hidden="true" />
+
+            <button
+              type="button"
+              onClick={onOpenAuth}
+              className="h-7 px-2 rounded-[2px] bg-[#191512] border border-[#4a3c24] text-[#c2b49a] hover:bg-[#201b17] hover:border-[#6e5932] hover:text-[#e8dec6] flex items-center gap-1.5 font-sans-ui text-[11px] font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c4a052]"
+              title={
+                currentUser
+                  ? `Angemeldet als ${currentUser.username} (${currentUser.role})`
+                  : 'Anmelden'
+              }
+              aria-label={currentUser ? `Konto: ${currentUser.username}` : 'Anmelden'}
+            >
+              {currentUser?.role === 'admin' ? (
+                <Crown size={12} className="text-[#c4a052] shrink-0" aria-hidden="true" />
+              ) : (
+                <UserIcon size={12} className="text-[#b8964e] shrink-0" aria-hidden="true" />
+              )}
+              <span className="hidden sm:inline truncate max-w-[96px]">
+                {currentUser ? currentUser.username : 'Anmelden'}
+              </span>
+            </button>
+          </div>
         </div>
       </header>
 
-      {/* 2. Tactical Map-Mode Dock (Brass-Trimmed Tab Strip Docked Seamlessly Beneath Top Bar) */}
+      {/* Bottom-Right Map Mode Switcher (6 crisp 30×30px beveled icon buttons) */}
       <nav
         aria-label="Kartenmodi"
-        className="fixed top-12 left-1/2 -translate-x-1/2 z-30 flex items-center gap-0.5 md:gap-1 px-1.5 md:px-2 py-0.5 max-w-[calc(100vw-1rem)] overflow-x-auto rounded-b-lg bg-[#0e1422] border-x border-b border-[#9a7b2c]/70 shadow-xl select-none pointer-events-auto"
+        className="fixed bottom-11 right-3 z-30 flex items-center gap-0.5 p-0.5 bg-[#14110f] border border-[#4a3c24] rounded-[2px] select-none pointer-events-auto"
       >
-        <div className="hidden sm:flex items-center gap-1 pl-1 pr-2 border-r border-[#9a7b2c]/40 text-amber-400 text-xs font-royal font-bold shrink-0">
-          <span className="text-[10px] uppercase tracking-wider text-amber-300">Karte</span>
-        </div>
-
         {MAP_MODES.map((m) => {
           const isActive = mapMode === m.id;
           return (
@@ -416,17 +439,16 @@ export const TopBar: React.FC<TopBarProps> = ({
               type="button"
               key={m.id}
               onClick={() => onSetMapMode(m.id)}
-              className={`flex items-center gap-1.5 px-2 md:px-2.5 py-1 rounded text-xs font-royal whitespace-nowrap shrink-0 transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-amber-400/70 ${
+              className={`w-[30px] h-[30px] rounded-[2px] flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c4a052] ${
                 isActive
-                  ? 'bg-gradient-to-b from-[#f3d576] to-[#d4af37] text-slate-950 font-bold shadow-md shadow-amber-500/20'
-                  : 'text-slate-300 hover:text-amber-200 hover:bg-[#1a2336]'
+                  ? 'bg-[#261f15] text-[#e8dec6] border border-[#6e5932] shadow-[inset_0_2px_0_#c4a052]'
+                  : 'bg-[#191512] text-[#8a7d66] border border-transparent hover:bg-[#201b17] hover:text-[#c2b49a] hover:border-[#4a3c24]'
               }`}
               title={`Kartenmodus: ${m.name}`}
               aria-label={`Kartenmodus: ${m.name}`}
               aria-pressed={isActive}
             >
-              <span className={isActive ? 'text-slate-950' : 'text-amber-400/80'}>{m.icon}</span>
-              <span className="hidden md:inline text-[11px] tracking-wide">{m.name}</span>
+              {m.icon}
             </button>
           );
         })}

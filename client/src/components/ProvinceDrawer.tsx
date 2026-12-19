@@ -1,12 +1,25 @@
 import React, { useState, useMemo } from 'react';
 import { Province, Nation, Region, ConstructionItem } from '../types';
-import { X, Hammer, Coins, TrendingUp, Shield, Users, Landmark, Wheat, Pickaxe, BookOpen, Anchor, Castle, Swords, AlertCircle, Waves, Ship } from 'lucide-react';
+import {
+  X,
+  Hammer,
+  Coins,
+  Shield,
+  Landmark,
+  Wheat,
+  Pickaxe,
+  BookOpen,
+  Anchor,
+  Castle,
+  Swords,
+  Waves
+} from 'lucide-react';
 import { audioEngine } from '../audio/AudioEngine';
 
 type DrawerTab = 'buildings' | 'subsidies' | 'military';
 
 interface BuildingInfo {
-  key: string;
+  key: keyof Province['buildings'];
   name: string;
   icon: React.ReactNode;
   maxLevel: number;
@@ -18,11 +31,10 @@ interface BuildingInfo {
 interface MilitaryUnitInfo {
   type: 'pike_and_shot' | 'cuirassier' | 'harquebusier' | 'field_artillery';
   name: string;
-  icon: React.ReactNode;
   cost: number;
   manpower: number;
   days: number;
-  stats: string;
+  role: string;
 }
 
 interface SubsidyInfo {
@@ -33,12 +45,14 @@ interface SubsidyInfo {
   effect: string;
 }
 
+const ICON_CLS = 'text-[#c4a052]/80 shrink-0';
+
 // Exact costs, durations, and maxLevel mirrored from server/simulation.js (BUILDING_TYPES)
 const BUILDINGS_INFO: readonly BuildingInfo[] = [
   {
     key: 'farm',
-    name: 'Gutshof & Fruchtkammer',
-    icon: <Wheat size={15} className="text-amber-400" />,
+    name: 'Gutshof',
+    icon: <Wheat size={14} className={ICON_CLS} />,
     maxLevel: 4,
     costs: [100, 220, 480, 950],
     buildDays: [60, 90, 140, 200],
@@ -46,8 +60,8 @@ const BUILDINGS_INFO: readonly BuildingInfo[] = [
   },
   {
     key: 'market',
-    name: 'Kaufmannsmarkt & Zollhaus',
-    icon: <Coins size={15} className="text-yellow-400" />,
+    name: 'Kaufmannsmarkt',
+    icon: <Coins size={14} className={ICON_CLS} />,
     maxLevel: 4,
     costs: [150, 320, 650, 1300],
     buildDays: [75, 110, 160, 240],
@@ -55,8 +69,8 @@ const BUILDINGS_INFO: readonly BuildingInfo[] = [
   },
   {
     key: 'manufactory',
-    name: 'Gewerbe & Werkmanufaktur',
-    icon: <Pickaxe size={15} className="text-emerald-400" />,
+    name: 'Manufaktur',
+    icon: <Pickaxe size={14} className={ICON_CLS} />,
     maxLevel: 4,
     costs: [250, 550, 1100, 2200],
     buildDays: [90, 140, 200, 300],
@@ -64,17 +78,17 @@ const BUILDINGS_INFO: readonly BuildingInfo[] = [
   },
   {
     key: 'administration',
-    name: 'Amts- & Rentkammer',
-    icon: <Landmark size={15} className="text-indigo-400" />,
+    name: 'Rentkammer',
+    icon: <Landmark size={14} className={ICON_CLS} />,
     maxLevel: 4,
     costs: [180, 380, 800, 1600],
     buildDays: [80, 120, 180, 250],
-    desc: 'Senkt Korruption und sichert die landesherrlichen Steuern (+15% pro Stufe)'
+    desc: 'Senkt Korruption und sichert Steuern (+15% pro Stufe)'
   },
   {
     key: 'university',
-    name: 'Gelehrtenakademie',
-    icon: <BookOpen size={15} className="text-sky-400" />,
+    name: 'Akademie',
+    icon: <BookOpen size={14} className={ICON_CLS} />,
     maxLevel: 4,
     costs: [350, 750, 1500, 3000],
     buildDays: [120, 180, 260, 365],
@@ -82,8 +96,8 @@ const BUILDINGS_INFO: readonly BuildingInfo[] = [
   },
   {
     key: 'barracks',
-    name: 'Zeughaus & Garnison',
-    icon: <Swords size={15} className="text-rose-400" />,
+    name: 'Zeughaus',
+    icon: <Swords size={14} className={ICON_CLS} />,
     maxLevel: 4,
     costs: [200, 420, 900, 1800],
     buildDays: [70, 100, 150, 220],
@@ -91,8 +105,8 @@ const BUILDINGS_INFO: readonly BuildingInfo[] = [
   },
   {
     key: 'fortress',
-    name: 'Bastion & Sternschanze',
-    icon: <Shield size={15} className="text-slate-300" />,
+    name: 'Bastion',
+    icon: <Shield size={14} className={ICON_CLS} />,
     maxLevel: 4,
     costs: [300, 700, 1600, 3500],
     buildDays: [100, 160, 240, 360],
@@ -100,8 +114,8 @@ const BUILDINGS_INFO: readonly BuildingInfo[] = [
   },
   {
     key: 'port',
-    name: 'Kriegs- & Handelshafen',
-    icon: <Anchor size={15} className="text-cyan-400" />,
+    name: 'Hafen',
+    icon: <Anchor size={14} className={ICON_CLS} />,
     maxLevel: 4,
     costs: [250, 520, 1100, 2200],
     buildDays: [90, 130, 190, 280],
@@ -109,8 +123,8 @@ const BUILDINGS_INFO: readonly BuildingInfo[] = [
   },
   {
     key: 'castle',
-    name: 'Fürstliche Residenz',
-    icon: <Castle size={15} className="text-purple-400" />,
+    name: 'Residenz',
+    icon: <Castle size={14} className={ICON_CLS} />,
     maxLevel: 4,
     costs: [500, 1200, 2500, 5000],
     buildDays: [150, 220, 320, 450],
@@ -123,46 +137,42 @@ const BUILDING_NAME_MAP: Record<string, string> = BUILDINGS_INFO.reduce<Record<s
     acc[b.key] = b.name;
     return acc;
   },
-  { railway: 'Eisenbahnstation & Gleisnetz' }
+  { railway: 'Eisenbahnstation' }
 );
 
 // 1618 Thirty Years' War Historical Military Units (costs & manpower synced to server mapping)
 const MILITARY_UNITS_1618: readonly MilitaryUnitInfo[] = [
   {
     type: 'pike_and_shot',
-    name: 'Pikeniere & Musketiere (Tercios)',
-    icon: <Swords size={16} className="text-amber-400" />,
+    name: 'Pikeniere & Musketiere',
     cost: 120,
     manpower: 1000,
     days: 30,
-    stats: 'Infanterie · Pikenwall & Luntenschlossfeuer · Hoch diszipliniert'
+    role: 'Infanterie · Tercio'
   },
   {
     type: 'cuirassier',
-    name: 'Kürassiere (Schwere Reiterei)',
-    icon: <Shield size={16} className="text-sky-400" />,
+    name: 'Kürassiere',
     cost: 220,
     manpower: 500,
     days: 45,
-    stats: 'Kavallerie · Dreiviertelharnisch, Pistolen & Pallasch · Mächtiger Ansturm'
+    role: 'Schwere Reiterei'
   },
   {
     type: 'harquebusier',
-    name: 'Arkebusierreiter & Dragoner',
-    icon: <Users size={16} className="text-emerald-400" />,
+    name: 'Arkebusierreiter',
     cost: 220,
     manpower: 500,
     days: 35,
-    stats: 'Leichte Kavallerie · Berittene Schützen für Flanken & Aufklärung'
+    role: 'Leichte Kavallerie'
   },
   {
     type: 'field_artillery',
     name: 'Kartaunen & Feldschlangen',
-    icon: <Hammer size={16} className="text-rose-400" />,
     cost: 350,
     manpower: 200,
     days: 60,
-    stats: 'Artillerie · Bronzekanonen zur Zermürbung von Schanzen & Karrees'
+    role: 'Artillerie'
   }
 ];
 
@@ -170,38 +180,38 @@ const MILITARY_UNITS_1618: readonly MilitaryUnitInfo[] = [
 const SUBSIDIES_INFO: readonly SubsidyInfo[] = [
   {
     key: 'agriculture',
-    name: 'Kornkammervorrat & Agrarstütze',
-    icon: <Wheat size={16} className="text-amber-400" />,
+    name: 'Agrarstütze',
+    icon: <Wheat size={14} className={ICON_CLS} />,
     cost: 45,
-    effect: '+15% Bevölkerungswachstum & Schutz vor Hungersnöten'
+    effect: '+15% Wachstum'
   },
   {
     key: 'industry',
-    name: 'Gewerbe- & Zunftförderung',
-    icon: <Pickaxe size={16} className="text-emerald-400" />,
+    name: 'Gewerbeförderung',
+    icon: <Pickaxe size={14} className={ICON_CLS} />,
     cost: 75,
-    effect: '+20% Manufakturertrag & Produktion von Handelsgütern'
+    effect: '+20% Manufaktur'
   },
   {
     key: 'university',
-    name: 'Akademie- & Gelehrtenpatronat',
-    icon: <BookOpen size={16} className="text-sky-400" />,
+    name: 'Akademiepatronat',
+    icon: <BookOpen size={14} className={ICON_CLS} />,
     cost: 90,
-    effect: 'Fördert Forschung, Staatskunst & akademische Lehre'
+    effect: 'Forschung & Lehre'
   },
   {
     key: 'infrastructure',
-    name: 'Wegebau, Zölle & Infrastruktur',
-    icon: <Coins size={16} className="text-yellow-400" />,
+    name: 'Wegebau & Zölle',
+    icon: <Coins size={14} className={ICON_CLS} />,
     cost: 60,
-    effect: '+25% lokales Handelsvolumen, Straßen & schnellerer Nachschub'
+    effect: '+25% Handel'
   }
 ];
 
-const DRAWER_TABS: readonly { id: DrawerTab; name: string; icon: React.ReactNode }[] = [
-  { id: 'buildings', name: 'Bauwerke', icon: <Hammer size={12} /> },
-  { id: 'subsidies', name: 'Subventionen', icon: <TrendingUp size={12} /> },
-  { id: 'military', name: 'Militär', icon: <Swords size={12} /> }
+const DRAWER_TABS: readonly { id: DrawerTab; label: string }[] = [
+  { id: 'buildings', label: 'Ausbau' },
+  { id: 'subsidies', label: 'Subventionen' },
+  { id: 'military', label: 'Militär' }
 ];
 
 interface ProvinceDrawerProps {
@@ -251,52 +261,57 @@ const ProvinceDrawerComponent: React.FC<ProvinceDrawerProps> = ({
   // SEA PROVINCE VIEW
   if (province.isSea) {
     return (
-      <aside aria-label="Seegebiet Details" className="fixed top-14 right-3 bottom-12 w-88 sm:w-96 max-w-[calc(100vw-1.5rem)] z-40 imperial-panel rounded-lg shadow-2xl flex flex-col overflow-hidden animate-slide-in-right select-none">
-        {/* Header */}
-        <div className="imperial-header p-3.5 flex items-center justify-between">
-          <div className="flex items-center gap-2.5 min-w-0 flex-1">
-            <div className="p-2 rounded bg-cyan-950/70 border border-cyan-500/40 text-cyan-400 shrink-0">
-              <Waves size={18} />
-            </div>
+      <aside
+        aria-label="Seegebiet Details"
+        className="px-panel fixed top-12 right-2 bottom-10 w-[320px] sm:w-[340px] max-w-[calc(100vw-1rem)] z-40 bg-[#191512] border border-[#6e5932] rounded-[2px] flex flex-col overflow-hidden animate-slide-in-right select-none font-sans-ui text-[#e8dec6]"
+      >
+        {/* 40px Header */}
+        <div className="px-header h-10 px-3 flex items-center justify-between gap-2 bg-[#14110f] border-b border-[#6e5932] shrink-0">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            <Waves size={14} className={ICON_CLS} />
             <div className="min-w-0">
-              <h2 className="font-royal font-bold text-cyan-300 text-sm md:text-base leading-none truncate">
+              <h2 className="font-royal font-semibold text-[#e8dec6] text-[13px] leading-tight truncate">
                 {province.name || `Seegebiet #${province.id}`}
               </h2>
-              <span className="text-[11px] text-slate-300 font-parchment italic mt-0.5 block">
-                Internationale Schifffahrtsroute
+              <span className="text-[10px] text-[#8a7d66] leading-none block truncate">
+                Seegebiet · Schifffahrtsroute
               </span>
             </div>
           </div>
           <button
             onClick={handleClose}
-            className="p-1.5 rounded text-slate-400 hover:text-amber-300 hover:bg-slate-800 transition shrink-0"
+            className="w-6 h-6 flex items-center justify-center rounded-[2px] text-[#8a7d66] hover:text-[#e8dec6] hover:bg-[#241e19] transition-colors shrink-0"
             title="Schließen"
             aria-label="Schließen"
           >
-            <X size={16} />
+            <X size={14} />
           </button>
         </div>
 
-        {/* Content */}
-        <div className="p-4 flex-1 overflow-y-auto space-y-4 text-xs font-sans-ui">
-          <div className="p-3 rounded imperial-card border-cyan-500/30">
-            <div className="flex items-center gap-2 text-cyan-400 font-royal font-bold text-xs uppercase mb-1">
-              <Ship size={14} /> Schifffahrt & Seeherrschaft
-            </div>
-            <p className="text-slate-300 text-[11px] leading-relaxed">
-              Dieses Gewässer verbindet wichtige europäische Handelshäfen. Kriegsschiffe können hier Seehandelsrouten sichern, Blockaden errichten oder Truppentransporte eskortieren.
-            </p>
+        {/* Stat strip */}
+        <div className="px-stat-strip grid grid-cols-2 border-b border-[#3a3026] bg-[#14110f] text-center shrink-0">
+          <div className="py-2 px-2 border-r border-[#3a3026]">
+            <div className="text-[9px] uppercase tracking-wider text-[#8a7d66]">Status</div>
+            <div className="text-[12px] font-medium text-[#6ea36a] tabular-nums mt-0.5">Offen</div>
           </div>
+          <div className="py-2 px-2">
+            <div className="text-[9px] uppercase tracking-wider text-[#8a7d66]">Seegefahr</div>
+            <div className="text-[12px] font-medium text-[#c2b49a] tabular-nums mt-0.5">Gering</div>
+          </div>
+        </div>
 
-          <div className="grid grid-cols-2 gap-2 text-center text-xs">
-            <div className="p-2.5 rounded bg-slate-950/70 border border-slate-700/60">
-              <span className="text-[10px] text-slate-400 uppercase tracking-wider block">Status</span>
-              <span className="font-bold text-emerald-400 font-mono mt-0.5 block">Offene See</span>
-            </div>
-            <div className="p-2.5 rounded bg-slate-950/70 border border-slate-700/60">
-              <span className="text-[10px] text-slate-400 uppercase tracking-wider block">Seegefahr</span>
-              <span className="font-bold text-amber-300 font-mono mt-0.5 block">Gering</span>
-            </div>
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto divide-y divide-[#2a231c] text-[11px]">
+          <div className="px-row px-3 py-2 flex items-center justify-between gap-2">
+            <span className="text-[#8a7d66]">Typ</span>
+            <span className="text-[#e8dec6]">Offene See</span>
+          </div>
+          <div className="px-row px-3 py-2 flex items-center justify-between gap-2">
+            <span className="text-[#8a7d66]">Provinz-ID</span>
+            <span className="text-[#c2b49a] tabular-nums">{province.id}</span>
+          </div>
+          <div className="px-3 py-2.5 text-[#c2b49a] leading-snug">
+            Verbindet europäische Handelshäfen. Flotten können hier Handelsrouten sichern oder Blockaden errichten.
           </div>
         </div>
       </aside>
@@ -319,134 +334,136 @@ const ProvinceDrawerComponent: React.FC<ProvinceDrawerProps> = ({
     : 0;
 
   return (
-    <aside aria-label="Provinzdetails" className="fixed top-14 right-3 bottom-12 w-88 sm:w-96 max-w-[calc(100vw-1.5rem)] z-40 imperial-panel rounded-lg shadow-2xl flex flex-col overflow-hidden animate-slide-in-right select-none">
-      {/* Header */}
-      <div className="imperial-header p-3.5 flex items-center justify-between">
-        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+    <aside
+      aria-label="Provinzdetails"
+      className="px-panel fixed top-12 right-2 bottom-10 w-[320px] sm:w-[340px] max-w-[calc(100vw-1rem)] z-40 bg-[#191512] border border-[#6e5932] rounded-[2px] flex flex-col overflow-hidden animate-slide-in-right select-none font-sans-ui text-[#e8dec6]"
+    >
+      {/* 40px Header */}
+      <div className="px-header h-10 px-3 flex items-center justify-between gap-2 bg-[#14110f] border-b border-[#6e5932] shrink-0">
+        <div className="flex items-center gap-2 min-w-0 flex-1">
           {ownerNation?.flag && (
             <img
               src={ownerNation.flag}
               alt="Flagge"
-              className="w-7 h-4.5 object-cover rounded shadow border border-amber-400/50 shrink-0"
+              className="w-5 h-3.5 object-cover rounded-[1px] shrink-0"
               onError={(e) => { (e.target as HTMLElement).style.display = 'none'; }}
             />
           )}
           <div className="min-w-0">
-            <h2 className="font-royal font-bold text-amber-300 text-sm md:text-base leading-none truncate">
+            <h2 className="font-royal font-semibold text-[#e8dec6] text-[13px] leading-tight truncate">
               {province.name}
             </h2>
-            <span className="text-[11px] text-slate-300 font-parchment italic mt-0.5 block truncate">
-              {ownerNation ? ownerNation.name : 'Neutrales Territorium'} · {regionData ? regionData.name : 'Region'}
+            <span className="text-[10px] text-[#8a7d66] leading-none block truncate capitalize">
+              {ownerNation ? ownerNation.name : 'Neutral'} · {province.terrain || 'Ebene'}
             </span>
           </div>
         </div>
 
         <button
           onClick={handleClose}
-          className="p-1.5 rounded text-slate-400 hover:text-amber-300 hover:bg-slate-800 transition shrink-0"
+          className="w-6 h-6 flex items-center justify-center rounded-[2px] text-[#8a7d66] hover:text-[#e8dec6] hover:bg-[#241e19] transition-colors shrink-0"
           title="Schließen"
           aria-label="Schließen"
         >
-          <X size={16} />
+          <X size={14} />
         </button>
       </div>
 
-      {/* Regional Bonus Banner */}
-      {regionData && (
-        <div className={`px-3 py-1 text-[11px] flex items-center justify-between gap-2 border-b ${
-          isOwnRegionControl
-            ? 'bg-amber-950/50 border-amber-500/30 text-amber-300 font-semibold'
-            : 'bg-slate-950/60 border-slate-800 text-slate-400'
-        }`}>
-          <span className="truncate">Region {regionData.name}</span>
-          <span className="font-mono text-[10px] shrink-0">
-            {isOwnRegionControl
-              ? '100% Kontrolle ★ Boni aktiv'
-              : regionController
-                ? `Kontrolle: ${regionController.name}`
-                : `${regionData.controlBreakdown?.[playerNation?.tag || ''] || 0}% Eigene Kontrolle`}
-          </span>
-        </div>
-      )}
-
-      {/* Province Overview Stats Grid */}
-      <div className="p-3 bg-slate-950/80 border-b border-amber-500/20 grid grid-cols-3 gap-2 text-center text-xs font-sans-ui">
-        <div className="p-1.5 rounded bg-slate-900/80 border border-slate-800 shadow-inner">
-          <div className="text-[10px] text-slate-400 flex items-center justify-center gap-1">
-            <Users size={11} /> Bevölkerung
-          </div>
-          <div className="font-bold text-slate-100 font-mono text-xs mt-0.5">
+      {/* Slim 3-column stat strip */}
+      <div className="px-stat-strip grid grid-cols-3 border-b border-[#3a3026] bg-[#14110f] text-center shrink-0">
+        <div className="py-1.5 px-1.5 border-r border-[#3a3026]">
+          <div className="text-[9px] uppercase tracking-wider text-[#8a7d66]">Bevölkerung</div>
+          <div className="text-[12px] font-medium text-[#e8dec6] tabular-nums mt-0.5">
             {(province.population ?? 0).toLocaleString('de-DE')}
           </div>
         </div>
 
-        <div className="p-1.5 rounded bg-slate-900/80 border border-slate-800 shadow-inner">
-          <div className="text-[10px] text-slate-400 flex items-center justify-center gap-1">
-            <Shield size={11} /> Festung
-          </div>
-          <div className="font-bold text-rose-300 font-mono text-xs mt-0.5">
+        <div className="py-1.5 px-1.5 border-r border-[#3a3026]">
+          <div className="text-[9px] uppercase tracking-wider text-[#8a7d66]">Befestigung</div>
+          <div className="text-[12px] font-medium text-[#e8dec6] tabular-nums mt-0.5">
             +{province.defense ?? 0}%
           </div>
         </div>
 
-        <div className="p-1.5 rounded bg-slate-900/80 border border-slate-800 shadow-inner">
-          <div className="text-[10px] text-slate-400 flex items-center justify-center gap-1">
-            <Coins size={11} /> Handelsgut
-          </div>
-          <div className="font-bold text-amber-300 capitalize text-xs mt-0.5 truncate">
-            {province.resource || 'Getreide'}
+        <div className="py-1.5 px-1.5">
+          <div className="text-[9px] uppercase tracking-wider text-[#8a7d66]">Entwicklung</div>
+          <div className="text-[12px] font-medium text-[#c4a052] tabular-nums mt-0.5">
+            {province.development ?? 0}
           </div>
         </div>
       </div>
 
-      {/* Active Construction Alert */}
+      {/* Regional control strip */}
+      {regionData && (
+        <div
+          className={`px-3 py-1 text-[10px] flex items-center justify-between gap-2 border-b border-[#2e261f] bg-[#14110f]/70 border-l-2 shrink-0 ${
+            isOwnRegionControl ? 'border-l-[#c4a052] text-[#e8dec6]' : 'border-l-[#6e5932] text-[#c2b49a]'
+          }`}
+        >
+          <span className="truncate">{regionData.name}</span>
+          <span className="tabular-nums text-[10px] text-[#8a7d66] shrink-0">
+            {isOwnRegionControl ? (
+              <span className="text-[#c4a052]">100% · Boni aktiv</span>
+            ) : regionController ? (
+              regionController.name
+            ) : (
+              `${regionData.controlBreakdown?.[playerNation?.tag || ''] || 0}% Kontrolle`
+            )}
+          </span>
+        </div>
+      )}
+
+      {/* Active Construction Bar */}
       {activeBuild && (
-        <div className="px-3 py-2 bg-amber-950/60 border-b border-amber-500/40 text-xs">
-          <div className="flex items-center justify-between gap-2 text-amber-200 font-royal font-bold">
-            <span className="flex items-center gap-1.5 min-w-0 truncate">
-              <Hammer size={13} className="text-amber-400 animate-pulse shrink-0" />
-              <span className="truncate">Bau: {activeBuildName} (Stufe {activeBuild.targetLevel})</span>
+        <div className="px-3 py-1.5 bg-[#14110f] border-b border-[#3a3026] shrink-0">
+          <div className="flex items-center justify-between gap-2 text-[11px]">
+            <span className="flex items-center gap-1.5 min-w-0 truncate text-[#e8dec6]">
+              <Hammer size={12} className={ICON_CLS} />
+              <span className="truncate">
+                {activeBuildName} <span className="text-[#8a7d66]">St. {activeBuild.targetLevel}</span>
+              </span>
             </span>
-            <span className="font-mono text-[11px] text-amber-400 shrink-0">
-              {activeBuild.progressDays} / {activeBuildTotalDays} Tage
+            <span className="tabular-nums text-[10px] text-[#c4a052] shrink-0">
+              {activeBuild.progressDays}/{activeBuildTotalDays} T
             </span>
           </div>
-          <div className="w-full bg-slate-900 h-1.5 rounded-full overflow-hidden mt-1.5 border border-amber-500/30">
+          <div className="px-bar w-full bg-[#0f0c0a] h-1 mt-1 rounded-none overflow-hidden">
             <div
-              className="bg-gradient-to-r from-amber-500 to-amber-300 h-full transition-all duration-300"
+              className="bg-[#c4a052] h-full transition-all duration-300"
               style={{ width: `${activeBuildProgressPct}%` }}
             />
           </div>
         </div>
       )}
 
-      {/* Navigation Tabs */}
-      <div className="flex border-b border-amber-500/30 bg-slate-950 text-xs font-royal">
-        {DRAWER_TABS.map((tab) => (
-          <button
-            key={tab.id}
-            onClick={() => handleTabChange(tab.id)}
-            className={`flex-1 py-2 font-bold flex items-center justify-center gap-1.5 transition text-[11px] ${
-              activeTab === tab.id
-                ? 'text-amber-300 border-b-2 border-amber-400 bg-amber-500/10'
-                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900/50'
-            }`}
-          >
-            {tab.icon}
-            <span>{tab.name}</span>
-          </button>
-        ))}
+      {/* Crisp Tabs */}
+      <div className="px-tabs flex border-b border-[#3a3026] bg-[#14110f] shrink-0">
+        {DRAWER_TABS.map((tab) => {
+          const isActive = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              onClick={() => handleTabChange(tab.id)}
+              className={`flex-1 py-2 text-[10px] font-medium uppercase tracking-[0.06em] transition-colors border-b-2 ${
+                isActive
+                  ? 'text-[#e8dec6] border-[#c4a052] bg-[#191512]'
+                  : 'text-[#8a7d66] border-transparent hover:text-[#c2b49a]'
+              }`}
+            >
+              {tab.label}
+            </button>
+          );
+        })}
       </div>
 
       {/* Tab Body */}
-      <div className="flex-1 overflow-y-auto p-3 space-y-2.5 text-xs">
+      <div className="flex-1 overflow-y-auto bg-[#191512] text-[11px]">
         {/* BUILDINGS TAB */}
         {activeTab === 'buildings' && (
-          <div className="space-y-2">
+          <div>
             {!isOwner && (
-              <div className="p-2.5 rounded bg-rose-950/40 border border-rose-500/30 text-rose-300 text-[11px] flex items-center gap-2">
-                <AlertCircle size={14} className="shrink-0" />
-                <span>Diese Provinz gehört einem fremden Herrscherhaus. Ausbau ist nur in eigenen Ländern möglich.</span>
+              <div className="px-3 py-1.5 border-b border-[#3a3026] border-l-2 border-l-[#c4544a] bg-[#14110f] text-[10px] text-[#c2b49a]">
+                Fremdes Territorium — Ausbau nicht möglich.
               </div>
             )}
 
@@ -461,59 +478,74 @@ const ProvinceDrawerComponent: React.FC<ProvinceDrawerProps> = ({
               return (
                 <div
                   key={b.key}
-                  className="p-2.5 rounded imperial-card flex items-center justify-between gap-3 text-xs"
+                  className="px-row px-3 py-2 border-b border-[#2a231c] flex items-center justify-between gap-2 hover:bg-[#1f1a16] transition-colors"
+                  title={b.desc}
                 >
-                  <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                    <div className="p-1.5 rounded bg-slate-950 border border-amber-500/30 shrink-0 mt-0.5">
-                      {b.icon}
-                    </div>
+                  <div className="flex items-center gap-2 min-w-0 flex-1">
+                    {b.icon}
                     <div className="min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-royal font-bold text-slate-100 text-xs">
-                          {b.name}
-                        </span>
-                        {currentLvl > 0 && (
-                          <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px] font-bold border border-amber-500/30 font-mono">
-                            Stufe {currentLvl}
-                          </span>
-                        )}
+                      <div className="text-[#e8dec6] text-[11px] leading-tight truncate">
+                        {b.name}
                       </div>
-                      <p className="text-[11px] text-slate-400 font-sans-ui mt-0.5">
-                        {b.desc}
-                      </p>
+                      <div className="flex items-center gap-1 mt-1" aria-label={`Stufe ${currentLvl} von ${b.maxLevel}`}>
+                        {Array.from({ length: b.maxLevel }).map((_, i) => {
+                          const filled = i < currentLvl;
+                          const buildingNext = isUnderBuild && i === currentLvl;
+                          return (
+                            <span
+                              key={i}
+                              className={`px-pip inline-block w-2 h-2 rounded-none border ${
+                                filled
+                                  ? 'bg-[#c4a052] border-[#c4a052]'
+                                  : buildingNext
+                                    ? 'bg-[#c4a052]/40 border-[#c4a052]'
+                                    : 'bg-[#0f0c0a] border-[#3d3328]'
+                              }`}
+                            />
+                          );
+                        })}
+                        <span className="text-[9px] text-[#8a7d66] tabular-nums ml-1">
+                          {currentLvl}/{b.maxLevel}
+                        </span>
+                      </div>
                     </div>
                   </div>
 
                   {isOwner && (
-                    <div className="shrink-0">
+                    <div className="flex items-center gap-2 shrink-0">
                       {isUnderBuild ? (
-                        <span className="px-2 py-1 rounded bg-amber-500/20 text-amber-300 text-[10px] font-bold border border-amber-500/40 animate-pulse">
-                          Im Bau...
+                        <span className="text-[10px] text-[#c4a052] tabular-nums px-2 py-0.5 border border-[#6e5932] rounded-[2px] bg-[#14110f]">
+                          Bau…
                         </span>
                       ) : isMaxLevel ? (
-                        <button
-                          disabled
-                          className="px-2.5 py-1 rounded imperial-btn text-[11px] font-bold opacity-40 cursor-not-allowed"
-                          title="Maximale Ausbaustufe erreicht"
-                        >
-                          Max. Stufe
-                        </button>
+                        <span className="text-[10px] text-[#8a7d66] px-2 py-0.5">
+                          Max
+                        </span>
                       ) : (
-                        <button
-                          onClick={() => {
-                            if (!canAfford || !!activeBuild) {
-                              audioEngine.playSfx('error');
-                              return;
-                            }
-                            audioEngine.playSfx('build');
-                            onStartBuild(province.id, b.key);
-                          }}
-                          disabled={!canAfford || !!activeBuild}
-                          className="px-2.5 py-1 rounded imperial-btn text-[11px] font-bold disabled:opacity-40 disabled:hover:scale-100"
-                          title={!canAfford ? 'Nicht genügend Goldtaler im Staatsschatz' : `${cost} ₳, ${days} Tage`}
-                        >
-                          {currentLvl > 0 ? 'Ausbauen' : 'Bauen'} ({cost} ₳)
-                        </button>
+                        <>
+                          <span
+                            className={`text-[10px] tabular-nums ${
+                              canAfford ? 'text-[#c2b49a]' : 'text-[#c4544a]'
+                            }`}
+                          >
+                            {cost} ₳
+                          </span>
+                          <button
+                            onClick={() => {
+                              if (!canAfford || !!activeBuild) {
+                                audioEngine.playSfx('error');
+                                return;
+                              }
+                              audioEngine.playSfx('build');
+                              onStartBuild(province.id, b.key);
+                            }}
+                            disabled={!canAfford || !!activeBuild}
+                            className="px-btn px-2 py-1 rounded-[2px] border border-[#6e5932] bg-[#14110f] text-[#e8dec6] hover:border-[#c4a052] hover:bg-[#241e19] text-[10px] font-medium disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                            title={!canAfford ? 'Nicht genügend Taler' : `${cost} ₳ · ${days} Tage`}
+                          >
+                            {currentLvl > 0 ? 'Ausbauen' : 'Bauen'}
+                          </button>
+                        </>
                       )}
                     </div>
                   )}
@@ -525,10 +557,12 @@ const ProvinceDrawerComponent: React.FC<ProvinceDrawerProps> = ({
 
         {/* SUBSIDIES TAB */}
         {activeTab === 'subsidies' && (
-          <div className="space-y-2">
-            <p className="text-[11px] text-slate-400 font-parchment italic px-1">
-              Investiere landesherrliche Mittel, um die Provinzwirtschaft zu stärken. Subventionen werden monatlich aus dem Staatsschatz bezahlt.
-            </p>
+          <div>
+            {!isOwner && (
+              <div className="px-3 py-1.5 border-b border-[#3a3026] border-l-2 border-l-[#c4544a] bg-[#14110f] text-[10px] text-[#c2b49a]">
+                Fremdes Territorium — Subventionen nicht verfügbar.
+              </div>
+            )}
 
             {SUBSIDIES_INFO.map((sub) => {
               const isSubsidized = Boolean(province.subsidies && province.subsidies[sub.key]);
@@ -536,24 +570,19 @@ const ProvinceDrawerComponent: React.FC<ProvinceDrawerProps> = ({
               return (
                 <div
                   key={sub.key}
-                  className={`p-2.5 rounded imperial-card flex items-center justify-between gap-3 text-xs transition ${
-                    isSubsidized ? 'border-amber-400/50 bg-amber-950/20 shadow-md' : ''
+                  className={`px-row px-3 py-2 border-b border-[#2a231c] flex items-center justify-between gap-2 transition-colors ${
+                    isSubsidized ? 'bg-[#1c1a14]' : 'hover:bg-[#1f1a16]'
                   }`}
                 >
-                  <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                    <div className="p-1.5 rounded bg-slate-950 border border-amber-500/30 shrink-0 mt-0.5">
-                      {sub.icon}
-                    </div>
+                  <div className="flex items-center gap-2 min-w-0 flex-1">
+                    {sub.icon}
                     <div className="min-w-0">
-                      <div className="font-royal font-bold text-slate-100 text-xs">
+                      <div className="text-[#e8dec6] text-[11px] leading-tight truncate">
                         {sub.name}
                       </div>
-                      <p className="text-[11px] text-slate-400 font-sans-ui mt-0.5">
-                        {sub.effect}
-                      </p>
-                      <span className="text-[10px] font-mono text-amber-400 font-bold block mt-1">
-                        Kosten: {sub.cost} ₳ / Monat
-                      </span>
+                      <div className="text-[10px] text-[#8a7d66] tabular-nums mt-0.5 truncate">
+                        {sub.effect} · <span className="text-[#c2b49a]">{sub.cost} ₳/M</span>
+                      </div>
                     </div>
                   </div>
 
@@ -563,13 +592,13 @@ const ProvinceDrawerComponent: React.FC<ProvinceDrawerProps> = ({
                         audioEngine.playSfx('coin');
                         onToggleSubsidy(province.id, sub.key);
                       }}
-                      className={`px-3 py-1.5 rounded text-xs font-royal font-bold transition shadow shrink-0 ${
+                      className={
                         isSubsidized
-                          ? 'bg-emerald-600 hover:bg-emerald-500 text-white border border-emerald-400'
-                          : 'imperial-btn text-slate-300 hover:text-amber-200'
-                      }`}
+                          ? 'px-btn px-btn-active px-2.5 py-1 rounded-[2px] border border-[#6ea36a]/70 bg-[#1c241b] text-[#a7cc9f] hover:bg-[#222d21] text-[10px] font-medium shrink-0 transition-colors'
+                          : 'px-btn px-2.5 py-1 rounded-[2px] border border-[#6e5932] bg-[#14110f] text-[#c2b49a] hover:border-[#c4a052] hover:text-[#e8dec6] text-[10px] font-medium shrink-0 transition-colors'
+                      }
                     >
-                      {isSubsidized ? 'Aktiviert ✓' : 'Aktivieren'}
+                      {isSubsidized ? 'Aktiv' : 'Aktivieren'}
                     </button>
                   )}
                 </div>
@@ -580,15 +609,12 @@ const ProvinceDrawerComponent: React.FC<ProvinceDrawerProps> = ({
 
         {/* MILITARY TAB */}
         {activeTab === 'military' && (
-          <div className="space-y-2.5">
-            <div className="p-2.5 rounded bg-slate-950/80 border border-amber-500/30">
-              <span className="font-royal font-bold text-amber-300 text-xs block mb-1">
-                Kriegswesen im Dreißigjährigen Krieg (1618)
-              </span>
-              <p className="text-[11px] text-slate-300 leading-relaxed font-sans-ui">
-                Söldnerregimenter und Landsknechte prägen die Schlachtfelder Europas. Rekrutierte Verbände sammeln sich in dieser Provinz.
-              </p>
-            </div>
+          <div>
+            {!isOwner && (
+              <div className="px-3 py-1.5 border-b border-[#3a3026] border-l-2 border-l-[#c4544a] bg-[#14110f] text-[10px] text-[#c2b49a]">
+                Fremdes Territorium — Rekrutierung nicht möglich.
+              </div>
+            )}
 
             {MILITARY_UNITS_1618.map((unit) => {
               const canAfford = playerNation ? playerNation.treasury >= unit.cost : false;
@@ -596,24 +622,26 @@ const ProvinceDrawerComponent: React.FC<ProvinceDrawerProps> = ({
               return (
                 <div
                   key={unit.type}
-                  className="p-2.5 rounded imperial-card flex flex-col gap-2"
+                  className="px-row px-3 py-2 border-b border-[#2a231c] flex items-center justify-between gap-2 hover:bg-[#1f1a16] transition-colors"
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0 flex-1">
-                      <div className="p-1.5 rounded bg-slate-950 border border-amber-500/30 text-amber-400 shrink-0">
-                        {unit.icon}
-                      </div>
-                      <div className="min-w-0">
-                        <span className="font-royal font-bold text-slate-100 text-xs block">
-                          {unit.name}
-                        </span>
-                        <div className="text-[10px] text-slate-400 font-sans-ui">
-                          Stärke: {unit.manpower.toLocaleString('de-DE')} Mann · Aushebung: {unit.days} Tage
-                        </div>
-                      </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[#e8dec6] text-[11px] leading-tight truncate">
+                      {unit.name}
                     </div>
+                    <div className="text-[10px] text-[#8a7d66] tabular-nums mt-0.5 truncate">
+                      {unit.manpower.toLocaleString('de-DE')} Mann · {unit.days} T · {unit.role}
+                    </div>
+                  </div>
 
-                    {isOwner && (
+                  {isOwner && (
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span
+                        className={`text-[10px] tabular-nums ${
+                          canAfford ? 'text-[#c2b49a]' : 'text-[#c4544a]'
+                        }`}
+                      >
+                        {unit.cost} ₳
+                      </span>
                       <button
                         onClick={() => {
                           if (!canAfford) {
@@ -624,17 +652,13 @@ const ProvinceDrawerComponent: React.FC<ProvinceDrawerProps> = ({
                           onRecruitUnit(province.id, unit.type);
                         }}
                         disabled={!canAfford}
-                        className="px-3 py-1 rounded imperial-btn text-xs font-bold shrink-0 disabled:opacity-40"
-                        title={!canAfford ? 'Nicht genügend Goldtaler' : 'Regiment aufstellen'}
+                        className="px-btn px-2 py-1 rounded-[2px] border border-[#6e5932] bg-[#14110f] text-[#e8dec6] hover:border-[#c4a052] hover:bg-[#241e19] text-[10px] font-medium disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                        title={!canAfford ? 'Nicht genügend Taler' : `${unit.cost} ₳ · ${unit.days} Tage`}
                       >
-                        Aufstellen ({unit.cost} ₳)
+                        Ausheben
                       </button>
-                    )}
-                  </div>
-
-                  <p className="text-[10px] text-slate-400 italic bg-slate-950/60 p-1.5 rounded border border-slate-800">
-                    {unit.stats}
-                  </p>
+                    </div>
+                  )}
                 </div>
               );
             })}
